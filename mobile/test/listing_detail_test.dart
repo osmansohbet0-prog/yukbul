@@ -62,7 +62,7 @@ void main() {
     expect(find.text('İlan sahibine ulaş'), findsOneWidget);
     expect(find.text('WhatsApp’ta paylaş'), findsNothing);
     expect(find.text('Meram Yol Yardım'), findsOneWidget);
-    expect(find.text('₺3.200'), findsOneWidget);
+    expect(find.textContaining('₺3.200 / başlangıç'), findsOneWidget);
     expect(find.textContaining('12 görüntülenme'), findsOneWidget);
   });
 

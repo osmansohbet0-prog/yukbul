@@ -4,6 +4,7 @@ import 'package:yukvinc_mobile/tender_match.dart';
 import 'package:yukvinc_mobile/work_intent.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late Map<String, Iterable<String>> places;
   setUpAll(() async {
     final index = await DistrictIndex.load();

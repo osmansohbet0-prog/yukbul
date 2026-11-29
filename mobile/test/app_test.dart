@@ -4,9 +4,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yukvinc_mobile/main.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+  tearDown(() => MemberAuth.user.value = null);
+
   test('Listing model parses approved listing', () {
     final listing = YukListing.fromJson({
       'id': 'listing_123',
@@ -77,9 +82,10 @@ void main() {
     final calls=<String>[];
     final client=MockClient((request) async {
       calls.add(request.url.path);
-      if(request.url.path=='/api/jobs')return http.Response('{"items":[{"id":"job-1","title":"Konya işi"}]}',200);
-      if(request.url.path=='/api/v12/tenders')return http.Response(
-        '{"member":false,"machines":[],"opportunities":[{"id":"tender-1"}],"limited":true}',200);
+      if(request.url.path=='/api/jobs')return http.Response.bytes(
+        utf8.encode('{"items":[{"id":"job-1","title":"Konya işi"}]}'),200);
+      if(request.url.path=='/api/v12/tenders')return http.Response.bytes(
+        utf8.encode('{"member":false,"machines":[],"opportunities":[{"id":"tender-1"}],"limited":true}'),200);
       return http.Response('{}',404);
     });
     final api=YukApi(client:client);

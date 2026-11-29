@@ -81,7 +81,7 @@ void main() {
       }
       expect(target, findsOneWidget);
     }
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Nearby(roadside:true, client:api,
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Nearby(roadside:true, initialCity:'Konya', client:api,
       locate: () async => throw StateError('GPS unavailable')))));
     await waitForText(find.text('Hizmet tow'));
     await tester.tap(find.text('Konumumdan ara'));

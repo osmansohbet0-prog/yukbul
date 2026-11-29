@@ -2205,11 +2205,17 @@ class _ListingEditorScreenState extends State<ListingEditorScreen>{
             }
           }
         }
-        final savedPhone=await MemberAuth._storage.read(key:_draftKey(owner,'phone'));
-        if(savedPhone!=null&&mounted)phone.text=savedPhone;
       }catch(_){}
     }
     if(mounted)setState(()=>draftLoaded=true);
+    // Text fields use ordinary preferences. Do not keep the entire editor behind
+    // an indeterminate spinner while the secure-storage plugin restores the phone.
+    if(owner!=null&&owner.isNotEmpty){
+      try{
+        final savedPhone=await MemberAuth._storage.read(key:_draftKey(owner,'phone'));
+        if(savedPhone!=null&&mounted)setState(()=>phone.text=savedPhone);
+      }catch(_){}
+    }
   }
   void _scheduleDraftSave(){
     if(widget.existing!=null||!draftLoaded)return;
