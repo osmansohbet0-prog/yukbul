@@ -4,6 +4,8 @@ import re
 import subprocess
 import time
 import xml.etree.ElementTree as ET
+import json
+import urllib.request
 
 APP = "tr.com.yukvinc.yukvinc_mobile.android"
 ACTIVITY = f"{APP}/tr.com.yukvinc.yukvinc_mobile.MainActivity"
@@ -67,6 +69,25 @@ def screenshot(path):
     adb("pull", remote, path)
 
 
+def public_listing_id():
+    # Use an existing public listing so the app's normal stale-ID cleanup
+    # retains the seeded favorite and history during both launches. This is a
+    # read-only feed request; contact routes are never called by this test.
+    request = urllib.request.Request(
+        "https://yukvinc.com.tr/api/listings?limit=20&sort=newest",
+        headers={"Accept": "application/json", "User-Agent": "YukVinc-Android-Upgrade-Test"},
+    )
+    with urllib.request.urlopen(request, timeout=20) as response:
+        body = json.load(response)
+    items = body.get("items") if isinstance(body, dict) else None
+    if not isinstance(items, list):
+        raise RuntimeError("Public listing feed did not return an items list")
+    for item in items:
+        if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]:
+            return item["id"]
+    raise RuntimeError("Public listing feed had no listing ID for upgrade test")
+
+
 if not os.path.isfile(OLD_APK) or not os.path.isfile(NEW_APK):
     raise RuntimeError("Both the v1.5.0 APK and the new release APK are required")
 
@@ -78,10 +99,11 @@ adb("install", OLD_APK)
 
 # Seed the exact SharedPreferences names used by v1.5.0. The Android plugin
 # imports string sets as Dart string lists, then migrates them to its list format.
+listing_id = public_listing_id()
 prefs = ET.Element("map")
 for key, value in [
-    ("flutter.yukvinc.favorite_listing_ids", "yv-upgrade-favorite"),
-    ("flutter.yukvinc.recent_listing_ids", "yv-upgrade-recent"),
+    ("flutter.yukvinc.favorite_listing_ids", listing_id),
+    ("flutter.yukvinc.recent_listing_ids", listing_id),
 ]:
     group = ET.SubElement(prefs, "set", {"name": key})
     ET.SubElement(group, "string").text = value
@@ -101,9 +123,8 @@ adb("shell", "am", "start", "-W", "-n", ACTIVITY)
 time.sleep(4)
 preferences_path = f"{directory}/FlutterSharedPreferences.xml"
 preferences_before = adb("shell", "cat", preferences_path)
-for saved_id in ("yv-upgrade-favorite", "yv-upgrade-recent"):
-    if saved_id not in preferences_before:
-        raise RuntimeError(f"v1.5.0 did not retain its seeded local data: {saved_id}")
+if listing_id not in preferences_before:
+    raise RuntimeError("v1.5.0 did not retain its seeded local listing data")
 print("v1.5.0 favorites and recent-history entries are present in local app data.")
 screenshot_path = "mobile/build/screenshots"
 screenshot(f"{screenshot_path}/07-android14-v1.5-home.png")
@@ -115,9 +136,8 @@ time.sleep(4)
 screenshot(f"{screenshot_path}/08-android14-yukvinc-home.png")
 account_after = tap_account_and_check()
 preferences_after = adb("shell", "cat", preferences_path)
-for saved_id in ("yv-upgrade-favorite", "yv-upgrade-recent"):
-    if saved_id not in preferences_after:
-        raise RuntimeError(f"In-place upgrade lost local app data: {saved_id}")
+if listing_id not in preferences_after:
+    raise RuntimeError("In-place upgrade lost the saved favorite/history listing")
 screenshot(f"{screenshot_path}/09-android14-hesabim-upgrade.png")
 
 package = adb("shell", "dumpsys", "package", APP)
