@@ -31,10 +31,11 @@ def node_text(node):
 
 
 def tap_text(text, timeout=90):
+    needle = text.casefold()
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         for node in nodes():
-            if node_text(node) == text:
+            if needle in node_text(node).casefold():
                 bounds = list(map(int, re.findall(r"\d+", node.get("bounds", ""))))
                 if len(bounds) == 4:
                     adb("shell", "input", "tap", str((bounds[0] + bounds[2]) // 2),
@@ -50,8 +51,10 @@ def tap_account_and_check():
     last = []
     while time.monotonic() < end:
         last = [node_text(node) for node in nodes() if node_text(node)]
-        if "Favori" in last and "Geçmiş" in last:
-            ones = last.count("1")
+        has_favorites = any("favori" in value.casefold() for value in last)
+        has_recent = any("geçmiş" in value.casefold() for value in last)
+        ones = sum(bool(re.search(r"(^|\D)1(\D|$)", value)) for value in last)
+        if has_favorites and has_recent:
             if ones >= 2:
                 return last
         time.sleep(1)
