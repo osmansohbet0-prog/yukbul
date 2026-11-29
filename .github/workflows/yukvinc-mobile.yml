@@ -201,7 +201,9 @@ jobs:
             exit 0
           fi
           cd release
-          mv app-release.apk "$asset"
+          apk_path="$(find . -type f -name app-release.apk -print -quit)"
+          test -n "$apk_path"
+          mv "$apk_path" "$asset"
           sha256sum "$asset" > "$asset.sha256"
           gh release create "$tag" "$asset" "$asset.sha256" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
