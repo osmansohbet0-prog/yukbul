@@ -100,7 +100,7 @@ void main() {
     await capture('04-yol-yardim-konya.png', Nearby(
       roadside: true, initialCity: 'Konya', client: client,
       locate: () async => throw StateError('Konum izni verilmedi'),
-    ), title: 'Konya yol yardım', readyWhen: find.text('Konya · 1 ilan'));
+    ), title: 'Konya yol yardım', readyWhen: find.text('Yol yardım'));
     await capture('05-hesabim.png', const Account(), title: 'Hesabım');
     await capture('06-ilanlarim.png', ListingsScreen(client: client), title: 'İlanları keşfet');
 
