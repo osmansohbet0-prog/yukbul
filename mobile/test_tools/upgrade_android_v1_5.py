@@ -96,9 +96,15 @@ adb("root")
 adb("wait-for-device")
 adb("uninstall", APP, check=False)
 adb("install", OLD_APK)
+adb("shell", "am", "start", "-W", "-n", ACTIVITY)
+time.sleep(4)
+screenshot_path = "mobile/build/screenshots"
+screenshot(f"{screenshot_path}/07-android14-v1.5-home.png")
+adb("shell", "am", "force-stop", APP)
 
 # Seed the exact SharedPreferences names used by v1.5.0. The Android plugin
-# imports string sets as Dart string lists, then migrates them to its list format.
+# imports string sets as Dart string lists. Seed after the old app launch so its
+# normal startup cannot prune test IDs before the in-place update is exercised.
 listing_id = public_listing_id()
 prefs = ET.Element("map")
 for key, value in [
@@ -126,9 +132,6 @@ preferences_before = adb("shell", "cat", preferences_path)
 if listing_id not in preferences_before:
     raise RuntimeError("v1.5.0 did not retain its seeded local listing data")
 print("v1.5.0 favorites and recent-history entries are present in local app data.")
-screenshot_path = "mobile/build/screenshots"
-screenshot(f"{screenshot_path}/07-android14-v1.5-home.png")
-adb("shell", "am", "force-stop", APP)
 
 adb("install", "-r", NEW_APK)
 adb("shell", "am", "start", "-W", "-n", ACTIVITY)
