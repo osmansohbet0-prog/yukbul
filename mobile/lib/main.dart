@@ -844,12 +844,12 @@ class _OpportunitiesState extends State<Opportunities> {
           ),
           const SizedBox(height: 18),
           TextField(
+            controller: workQuery,
             textInputAction: TextInputAction.search,
             onSubmitted: search,
             decoration: InputDecoration(
               hintText: 'İşi tarif et · Örn. Kahramankazan’da 35 tonluk vinç',
               prefixIcon: const Icon(Icons.search_rounded),
-              controller: workQuery,
               suffixIcon: IconButton(tooltip: 'Ara', onPressed: () => search(workQuery.text),
                 icon: const Icon(Icons.arrow_forward_rounded)),
             ),
