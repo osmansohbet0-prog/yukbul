@@ -45,7 +45,14 @@ jobs:
       - name: Static analysis
         run: flutter analyze
       - name: Tests
-        run: flutter test
+        shell: bash
+        run: |
+          set -euo pipefail
+          for test_file in test/*_test.dart; do
+            echo "::group::Flutter tests: $test_file"
+            timeout 120s flutter test --reporter expanded --concurrency=1 "$test_file"
+            echo "::endgroup::"
+          done
       - name: Read APK version
         id: version
         run: |
