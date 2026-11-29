@@ -15,7 +15,7 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   testWidgets('renders and saves reviewable mobile screen screenshots', (tester) async {
-    tester.binding.setSurfaceSize(const Size(432, 960));
+    await tester.binding.setSurfaceSize(const Size(432, 960));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final client = YukApi(client: MockClient((request) async {
       if (request.url.path == '/api/jobs') {
@@ -61,7 +61,7 @@ void main() {
         debugShowCheckedModeBanner: false, theme: theme,
         home: Scaffold(appBar: title.isEmpty ? null : AppBar(title: Text(title)), body: screen),
       )));
-      await tester.pumpAndSettle(timeout: const Duration(seconds: 30));
+      await tester.pumpAndSettle();
       await saveCurrent(filename);
     }
 
@@ -71,7 +71,7 @@ void main() {
     await tester.ensureVisible(searchField);
     await tester.enterText(searchField, 'Kahramankazan’da 35 tonluk vinç');
     await tester.testTextInput.receiveAction(TextInputAction.search);
-    await tester.pumpAndSettle(timeout: const Duration(seconds: 30));
+    await tester.pumpAndSettle();
     expect(find.text('Aradığın işi doğrula'), findsOneWidget);
     await saveCurrent('02-isi-tarif-onay.png');
 

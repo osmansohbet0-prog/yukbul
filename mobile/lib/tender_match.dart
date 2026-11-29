@@ -116,15 +116,15 @@ TenderMatch matchMachineToTender(
         if (machineCapacity == null) {
           missingTechnicalData = true;
         } else if (machineCapacity >= requiredCapacity && categoryCertain) {
-          matchedItems.add('${requiredCapacity} ton ve üzeri');
+          matchedItems.add('$requiredCapacity ton ve üzeri');
           matchedMinimumCapacity = requiredCapacity;
         }
       } else if (categoryCertain) {
         if (machineCategory == 'crane' && machineCapacity == null) {
           missingTechnicalData = true;
-          continue;
+        } else {
+          matchedItems.add('Kategori eşleşmesi');
         }
-        matchedItems.add('Kategori eşleşmesi');
       }
     }
   }

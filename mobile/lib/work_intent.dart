@@ -70,7 +70,7 @@ class WorkIntent {
     for (final entry in aliases.entries) {
       for (final alias in entry.value) {
         final phrase = _foldWorkText(alias);
-        if (RegExp('(?:^| )${RegExp.escape(phrase)}(?: |$)').hasMatch(normalized)) {
+        if (RegExp(r'(?:^| )' + RegExp.escape(phrase) + r'(?: |$)').hasMatch(normalized)) {
           found.add((entry.key, phrase, phrase.split(' ').length));
         }
       }

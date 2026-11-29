@@ -700,14 +700,27 @@ class _ShellState extends State<Shell> {
     body: SafeArea(child: Center(child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 760),
       child: IndexedStack(index: tab, children: [
-        Opportunities(onExplore: () => Navigator.of(context).push(MaterialPageRoute<void>(
-          builder: (_) => const Scaffold(appBar: AppBar(title: Text('İlanları keşfet')), body: ListingsScreen()))),
-          onNearby: () => Navigator.of(context).push(MaterialPageRoute<void>(
-            builder: (_) => const Scaffold(appBar: AppBar(title: Text('Yakınımda')), body: Nearby()))),
-          onRoadHelp: () => Navigator.of(context).push(MaterialPageRoute<void>(
-            builder: (_) => const Scaffold(appBar: AppBar(title: Text('Konya yol yardım')),
-              body: Nearby(roadside: true, initialCity: 'Konya'))),
-          onOpportunities: () => openTab(1)),
+        Opportunities(
+          onExplore: () => Navigator.of(context).push<void>(MaterialPageRoute<void>(
+            builder: (_) => Scaffold(
+              appBar: AppBar(title: const Text('İlanları keşfet')),
+              body: const ListingsScreen(),
+            ),
+          )),
+          onNearby: () => Navigator.of(context).push<void>(MaterialPageRoute<void>(
+            builder: (_) => Scaffold(
+              appBar: AppBar(title: const Text('Yakınımda')),
+              body: const Nearby(),
+            ),
+          )),
+          onRoadHelp: () => Navigator.of(context).push<void>(MaterialPageRoute<void>(
+            builder: (_) => Scaffold(
+              appBar: AppBar(title: const Text('Konya yol yardım')),
+              body: const Nearby(roadside: true, initialCity: 'Konya'),
+            ),
+          )),
+          onOpportunities: () => openTab(1),
+        ),
         if (openedTabs.contains(1)) const OpportunityHub() else const SizedBox.shrink(),
         if (openedTabs.contains(2)) const Account() else const SizedBox.shrink(),
       ]),
@@ -2306,9 +2319,9 @@ class _ListingEditorScreenState extends State<ListingEditorScreen>{
         items:categories.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value))).toList(),
         onChanged:busy?null:(v){if(v!=null)setState(()=>category=v);_scheduleDraftSave();}),
       const SizedBox(height:12),
-      TextFormField(controller:title,maxLength:120,decoration:const InputDecoration(labelText:'Başlık'),
+      TextFormField(key:const ValueKey('listing-title'),controller:title,maxLength:120,decoration:const InputDecoration(labelText:'Başlık'),
         validator:(v)=>validateText(v,'Başlık',5,120),onChanged:(_)=>_scheduleDraftSave()),
-      TextFormField(controller:description,maxLength:3000,minLines:4,maxLines:8,decoration:const InputDecoration(labelText:'Açıklama'),
+      TextFormField(key:const ValueKey('listing-description'),controller:description,maxLength:3000,minLines:4,maxLines:8,decoration:const InputDecoration(labelText:'Açıklama'),
         validator:(v)=>validateText(v,'Açıklama',20,3000),onChanged:(_)=>_scheduleDraftSave()),
       DropdownButtonFormField<String>(
         initialValue:cityNames.contains(city.text)?city.text:null,

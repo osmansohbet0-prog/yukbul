@@ -119,8 +119,8 @@ void main() {
     MemberAuth.user.value=const MemberIdentity(id:'draft-member-a',email:'draft@example.test');
     await tester.pumpWidget(const MaterialApp(home:ListingEditorScreen()));
     await tester.pumpAndSettle();
-    final title=find.byWidgetPredicate((widget)=>widget is TextFormField&&widget.decoration?.labelText=='Başlık');
-    final description=find.byWidgetPredicate((widget)=>widget is TextFormField&&widget.decoration?.labelText=='Açıklama');
+    final title=find.byKey(const ValueKey('listing-title'));
+    final description=find.byKey(const ValueKey('listing-description'));
     await tester.enterText(title,'35 ton vinç taslağı');
     await tester.enterText(description,'Bu açıklama cihazda hesaba özel taslak olarak saklanır.');
     await tester.pump(const Duration(milliseconds:600));
