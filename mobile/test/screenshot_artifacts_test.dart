@@ -36,6 +36,12 @@ void main() {
               'actionLabel': 'Son teklif tarihi', 'actionTimeVerified': true},
           ]}), 200);
       }
+      if (request.url.path == '/api/listings' && request.url.queryParameters['category'] == 'tow') {
+        return http.Response(jsonResponse({'items': [
+          {'id': 'roadside-sample', 'title': 'Konya Meram çekici ilanı', 'category': 'tow',
+            'city': 'Konya', 'district': 'Meram', 'description': 'Örnek yol yardım ilanı'},
+        ]}), 200);
+      }
       if (request.method == 'POST') return http.Response('{"items":[]}', 200);
       return http.Response(jsonResponse({'items': [
         {'id': 'listing-sample', 'title': '35 ton mobil vinç', 'category': 'crane',
@@ -61,13 +67,21 @@ void main() {
         }
       });
     }
-    Future<void> capture(String filename, Widget screen, {String title = ''}) async {
+    Future<void> waitFor(Finder finder) async {
+      for (var frame = 0; frame < 200 && finder.evaluate().isEmpty; frame++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+        await tester.pump(const Duration(milliseconds: 25));
+      }
+      expect(finder, findsOneWidget);
+    }
+    Future<void> capture(String filename, Widget screen, {String title = '', Finder? readyWhen}) async {
       await tester.pumpWidget(RepaintBoundary(key: captureKey, child: MaterialApp(
         debugShowCheckedModeBanner: false, theme: theme,
         home: Scaffold(appBar: title.isEmpty ? null : AppBar(title: Text(title)), body: screen),
       )));
       await tester.pump(const Duration(milliseconds: 350));
       await tester.pump();
+      if (readyWhen != null) await waitFor(readyWhen);
       await saveCurrent(filename);
     }
 
@@ -79,14 +93,14 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pump();
-    expect(find.text('Aradığın işi doğrula'), findsOneWidget);
+    await waitFor(find.text('Aradığın işi doğrula'));
     await saveCurrent('02-isi-tarif-onay.png');
 
     await capture('03-is-talepleri.png', OpportunityHub(client: client), title: 'İş talepleri');
     await capture('04-yol-yardim-konya.png', Nearby(
       roadside: true, initialCity: 'Konya', client: client,
       locate: () async => throw StateError('Konum izni verilmedi'),
-    ), title: 'Konya yol yardım');
+    ), title: 'Konya yol yardım', readyWhen: find.text('Konya · 1 ilan'));
     await capture('05-hesabim.png', const Account(), title: 'Hesabım');
     await capture('06-ilanlarim.png', ListingsScreen(client: client), title: 'İlanları keşfet');
 
