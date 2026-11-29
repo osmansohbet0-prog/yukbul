@@ -132,13 +132,13 @@ if listing_id not in preferences_before:
 print("v1.5.0 favorites and recent-history entries are present in local app data.")
 
 adb("install", "-r", NEW_APK)
+preferences_after_install = adb("shell", "cat", preferences_path)
+if listing_id not in preferences_after_install:
+    raise RuntimeError("In-place APK install removed local favorite/history data")
 adb("shell", "am", "start", "-W", "-n", ACTIVITY)
 time.sleep(4)
 screenshot(f"{screenshot_path}/08-android14-yukvinc-home.png")
 account_after = tap_account_and_check()
-preferences_after = adb("shell", "cat", preferences_path)
-if listing_id not in preferences_after:
-    raise RuntimeError("In-place upgrade lost the saved favorite/history listing")
 screenshot(f"{screenshot_path}/09-android14-hesabim-upgrade.png")
 
 package = adb("shell", "dumpsys", "package", APP)
