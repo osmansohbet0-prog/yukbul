@@ -125,8 +125,6 @@ uid = adb("shell", "stat", "-c", "%u", f"/data/user/0/{APP}")
 adb("shell", "chown", f"{uid}:{uid}", f"{directory}/FlutterSharedPreferences.xml")
 adb("shell", "chmod", "660", f"{directory}/FlutterSharedPreferences.xml")
 
-adb("shell", "am", "start", "-W", "-n", ACTIVITY)
-time.sleep(4)
 preferences_path = f"{directory}/FlutterSharedPreferences.xml"
 preferences_before = adb("shell", "cat", preferences_path)
 if listing_id not in preferences_before:
