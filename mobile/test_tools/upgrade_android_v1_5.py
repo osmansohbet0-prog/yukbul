@@ -96,16 +96,26 @@ adb("shell", "chmod", "660", f"{directory}/FlutterSharedPreferences.xml")
 
 adb("shell", "am", "start", "-W", "-n", ACTIVITY)
 time.sleep(4)
-account_before = tap_account_and_check()
-print("v1.5.0 local favorites and recent-history counts verified:", account_before)
+preferences_path = f"{directory}/FlutterSharedPreferences.xml"
+preferences_before = adb("shell", "cat", preferences_path)
+for saved_id in ("yv-upgrade-favorite", "yv-upgrade-recent"):
+    if saved_id not in preferences_before:
+        raise RuntimeError(f"v1.5.0 did not retain its seeded local data: {saved_id}")
+print("v1.5.0 favorites and recent-history entries are present in local app data.")
+screenshot_path = "mobile/build/screenshots"
+screenshot(f"{screenshot_path}/07-android14-v1.5-home.png")
 adb("shell", "am", "force-stop", APP)
 
 adb("install", "-r", NEW_APK)
 adb("shell", "am", "start", "-W", "-n", ACTIVITY)
 time.sleep(4)
-screenshot("mobile/build/screenshots/07-android14-yukvinc-home.png")
+screenshot(f"{screenshot_path}/08-android14-yukvinc-home.png")
 account_after = tap_account_and_check()
-screenshot("mobile/build/screenshots/08-android14-hesabim-upgrade.png")
+preferences_after = adb("shell", "cat", preferences_path)
+for saved_id in ("yv-upgrade-favorite", "yv-upgrade-recent"):
+    if saved_id not in preferences_after:
+        raise RuntimeError(f"In-place upgrade lost local app data: {saved_id}")
+screenshot(f"{screenshot_path}/09-android14-hesabim-upgrade.png")
 
 package = adb("shell", "dumpsys", "package", APP)
 version = re.search(r"versionCode=(\d+)", package)
