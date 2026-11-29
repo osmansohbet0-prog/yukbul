@@ -1,17 +1,19 @@
 part of 'main.dart';
 
 class Nearby extends StatefulWidget {
-  const Nearby({super.key, this.onBrowse, this.roadside = false, this.client, this.locate = devicePoint});
+  const Nearby({super.key, this.onBrowse, this.roadside = false, this.client,
+    this.initialCity = '', this.locate = devicePoint});
   final VoidCallback? onBrowse;
   final bool roadside;
   final YukApi? client;
+  final String initialCity;
   final Future<GeoPoint> Function() locate;
   @override State<Nearby> createState() => _NearbyState();
 }
 
 class _NearbyState extends State<Nearby> {
   DistrictIndex? index;
-  String city = 'Konya', district = '';
+  String city = '', district = '';
   late String category;
   String? suggestedCity;
   int radius = 100, generation = 0;
@@ -34,11 +36,20 @@ class _NearbyState extends State<Nearby> {
       try {
         final prefs = await SharedPreferences.getInstance();
         final saved = prefs.getString('service_search_city');
-        if (saved != null && data.places.containsKey(saved)) city = saved;
+        if (data.places.containsKey(widget.initialCity)) {
+          city = widget.initialCity;
+        } else if (saved != null && data.places.containsKey(saved)) {
+          city = saved;
+        }
       } catch (_) {}
+      if (city.isEmpty && data.places.containsKey(widget.initialCity)) city = widget.initialCity;
       if (!mounted) return;
       setState(() => index = data);
-      await search();
+      if (city.isNotEmpty) {
+        await search();
+      } else if (mounted) {
+        setState(() { loading = false; results = null; });
+      }
     } catch (_) {
       if (mounted) setState(() { loading = false; error = 'İl ve ilçe listesi yüklenemedi.'; });
     }
@@ -47,6 +58,10 @@ class _NearbyState extends State<Nearby> {
   Future<void> search() async {
     final data = index;
     if (data == null) return;
+    if (point == null && city.isEmpty) {
+      setState(() { loading = false; results = null; error = null; });
+      return;
+    }
     final token = ++generation;
     final source = ServiceSearch(widget.client ?? api, data);
     final current = point;
@@ -137,9 +152,10 @@ class _NearbyState extends State<Nearby> {
           ] else if (data != null) ...[
             DropdownButtonFormField<String>(initialValue: city, isExpanded: true,
               decoration: const InputDecoration(labelText: 'İl'),
-              items: [for (final c in data.places.keys) DropdownMenuItem(value: c, child: Text(c))],
+              items: [const DropdownMenuItem(value: '', child: Text('İl seç')),
+                for (final c in data.places.keys) DropdownMenuItem(value: c, child: Text(c))],
               onChanged: (c) { if (c != null) manual(c, ''); }),
-            DropdownButtonFormField<String>(key: ValueKey(city), initialValue: district, isExpanded: true,
+            if (city.isNotEmpty) DropdownButtonFormField<String>(key: ValueKey(city), initialValue: district, isExpanded: true,
               decoration: const InputDecoration(labelText: 'İlçe'),
               items: [const DropdownMenuItem(value: '', child: Text('Tüm ilçeler')),
                 for (final d in data.places[city]!.keys) DropdownMenuItem(value: d, child: Text(d))],
@@ -158,8 +174,13 @@ class _NearbyState extends State<Nearby> {
             if (result.incomplete) TextButton.icon(icon: const Icon(Icons.refresh),
               label: const Text('Sonuçlar eksik olabilir. Yenile'), onPressed: search),
             if (hits.isEmpty && !result.incomplete) Padding(padding: const EdgeInsets.symmetric(vertical: 16),
-              child: Text(byGps ? 'Bu mesafede ilan bulunamadı. Mesafeyi artırabilir veya il seçebilirsin.' :
-                'Seçtiğin bölge ve kategoride ilan bulunamadı.')),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(byGps ? 'Bu mesafede ilan bulunamadı. Mesafeyi artırabilir veya il seçebilirsin.' :
+                  'Seçtiğin bölge ve kategoride ilan bulunamadı.'),
+                if (!byGps && district.isNotEmpty) TextButton.icon(
+                  icon: const Icon(Icons.map_outlined), label: Text('$city geneline bak'),
+                  onPressed: () => manual(city, '')),
+              ])),
           ],
         ]);
         if (i > hits.length) return widget.onBrowse == null ? const SizedBox.shrink() :

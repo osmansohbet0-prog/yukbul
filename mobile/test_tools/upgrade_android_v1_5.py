@@ -1,0 +1,114 @@
+"""Install v1.5.0, seed local account data, then verify a signed in-place upgrade."""
+import os
+import re
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+
+APP = "tr.com.yukvinc.yukvinc_mobile.android"
+ACTIVITY = f"{APP}/tr.com.yukvinc.yukvinc_mobile.MainActivity"
+OLD_APK = os.environ.get("YV_PREVIOUS_APK", "/tmp/yukvinc-previous.apk")
+NEW_APK = "mobile/build/app/outputs/flutter-apk/app-release.apk"
+
+
+def adb(*args, check=True):
+    result = subprocess.run(["adb", *args], capture_output=True, text=True,
+                           timeout=45, check=check)
+    return result.stdout.strip()
+
+
+def nodes():
+    adb("shell", "uiautomator", "dump", "/sdcard/yv-upgrade-ui.xml", check=False)
+    raw = adb("shell", "cat", "/sdcard/yv-upgrade-ui.xml", check=False)
+    try:
+        return list(ET.fromstring(raw).iter("node"))
+    except ET.ParseError:
+        return []
+
+
+def node_text(node):
+    return (node.get("text", "") + " " + node.get("content-desc", "")).strip()
+
+
+def tap_text(text, timeout=90):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        for node in nodes():
+            if node_text(node) == text:
+                bounds = list(map(int, re.findall(r"\d+", node.get("bounds", ""))))
+                if len(bounds) == 4:
+                    adb("shell", "input", "tap", str((bounds[0] + bounds[2]) // 2),
+                        str((bounds[1] + bounds[3]) // 2))
+                    return
+        time.sleep(1)
+    raise RuntimeError(f"Android screen did not show {text!r}")
+
+
+def tap_account_and_check():
+    tap_text("Hesabım")
+    end = time.monotonic() + 60
+    last = []
+    while time.monotonic() < end:
+        last = [node_text(node) for node in nodes() if node_text(node)]
+        if "Favori" in last and "Geçmiş" in last:
+            ones = last.count("1")
+            if ones >= 2:
+                return last
+        time.sleep(1)
+    raise RuntimeError(f"Favorite/recent counts were not preserved: {last}")
+
+
+def screenshot(path):
+    remote = "/sdcard/yukvinc-upgrade-screen.png"
+    adb("shell", "screencap", "-p", remote)
+    adb("pull", remote, path)
+
+
+if not os.path.isfile(OLD_APK) or not os.path.isfile(NEW_APK):
+    raise RuntimeError("Both the v1.5.0 APK and the new release APK are required")
+
+os.makedirs("mobile/build/screenshots", exist_ok=True)
+adb("root")
+adb("wait-for-device")
+adb("uninstall", APP, check=False)
+adb("install", OLD_APK)
+
+# Seed the exact SharedPreferences names used by v1.5.0. The Android plugin
+# imports string sets as Dart string lists, then migrates them to its list format.
+prefs = ET.Element("map")
+for key, value in [
+    ("flutter.yukvinc.favorite_listing_ids", "yv-upgrade-favorite"),
+    ("flutter.yukvinc.recent_listing_ids", "yv-upgrade-recent"),
+]:
+    group = ET.SubElement(prefs, "set", {"name": key})
+    ET.SubElement(group, "string").text = value
+ET.indent(prefs)
+seed = "/tmp/yv-upgrade-preferences.xml"
+ET.ElementTree(prefs).write(seed, encoding="utf-8", xml_declaration=True)
+adb("push", seed, "/data/local/tmp/yv-upgrade-preferences.xml")
+directory = f"/data/user/0/{APP}/shared_prefs"
+adb("shell", "mkdir", "-p", directory)
+adb("shell", "cp", "/data/local/tmp/yv-upgrade-preferences.xml",
+    f"{directory}/FlutterSharedPreferences.xml")
+uid = adb("shell", "stat", "-c", "%u", f"/data/user/0/{APP}")
+adb("shell", "chown", f"{uid}:{uid}", f"{directory}/FlutterSharedPreferences.xml")
+adb("shell", "chmod", "660", f"{directory}/FlutterSharedPreferences.xml")
+
+adb("shell", "am", "start", "-W", "-n", ACTIVITY)
+time.sleep(4)
+account_before = tap_account_and_check()
+print("v1.5.0 local favorites and recent-history counts verified:", account_before)
+adb("shell", "am", "force-stop", APP)
+
+adb("install", "-r", NEW_APK)
+adb("shell", "am", "start", "-W", "-n", ACTIVITY)
+time.sleep(4)
+screenshot("mobile/build/screenshots/07-android14-yukvinc-home.png")
+account_after = tap_account_and_check()
+screenshot("mobile/build/screenshots/08-android14-hesabim-upgrade.png")
+
+package = adb("shell", "dumpsys", "package", APP)
+version = re.search(r"versionCode=(\d+)", package)
+if version is None or int(version.group(1)) <= 18:
+    raise RuntimeError(f"Installed package did not upgrade past versionCode 18: {version}")
+print("In-place 1.5.0 upgrade preserved favorites and recent history:", account_after)

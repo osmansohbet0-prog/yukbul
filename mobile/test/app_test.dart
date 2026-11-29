@@ -73,6 +73,72 @@ void main() {
     await expectLater(YukApi(client: client).listings(), throwsException);
   });
 
+  test('public jobs and tenders use their live response shapes', () async {
+    final calls=<String>[];
+    final client=MockClient((request) async {
+      calls.add(request.url.path);
+      if(request.url.path=='/api/jobs')return http.Response('{"items":[{"id":"job-1","title":"Konya işi"}]}',200);
+      if(request.url.path=='/api/v12/tenders')return http.Response(
+        '{"member":false,"machines":[],"opportunities":[{"id":"tender-1"}],"limited":true}',200);
+      return http.Response('{}',404);
+    });
+    final api=YukApi(client:client);
+    expect((await api.mobileFeed('jobs')).items.single['id'],'job-1');
+    final tenders=await api.mobileFeed('tenders');
+    expect(tenders.items.single['id'],'tender-1');
+    expect(tenders.member,isFalse);
+    expect(tenders.machines,isEmpty);
+    expect(tenders.limited,isTrue);
+    expect(calls,['/api/jobs','/api/v12/tenders']);
+  });
+
+  test('opportunity feeds handle empty arrays and reject incompatible payloads', () async {
+    final empty=YukApi(client:MockClient((_) async => http.Response(
+      '{"items":[],"opportunities":[],"machines":[]}',200)));
+    expect((await empty.mobileFeed('jobs')).items,isEmpty);
+    expect((await empty.mobileFeed('tenders')).items,isEmpty);
+    final wrong=YukApi(client:MockClient((_) async => http.Response('{"results":[]}',200)));
+    await expectLater(wrong.mobileFeed('jobs'),throwsFormatException);
+    final down=YukApi(client:MockClient((_) async => http.Response('{}',503)));
+    await expectLater(down.mobileFeed('tenders'),throwsStateError);
+  });
+
+  test('listing price units are kept on edit and mapped consistently for new listings', () {
+    expect(listingPriceText(55000,'saatlik'),'₺55.000 / Saatlik');
+    expect(listingPriceText(null,'arayiniz'),'Fiyat için arayınız');
+    expect(listingPriceFields(category:'crane',amount:'125000',unit:'günlük'),
+      {'price_amount':125000,'price_unit':'günlük'});
+    expect(listingPriceFields(category:'crane',amount:'125000',unit:'teklif',
+      editing:true,keepExistingUnit:true,existingUnit:'aylık'),
+      {'price_amount':125000,'price_unit':'aylık'});
+    expect(listingPriceFields(category:'operator',amount:'',unit:'teklif'),
+      {'price_amount':null,'price_unit':null});
+  });
+
+  testWidgets('new listing text draft restores for the same signed-in member', (tester) async {
+    MemberAuth.user.value=const MemberIdentity(id:'draft-member-a',email:'draft@example.test');
+    await tester.pumpWidget(const MaterialApp(home:ListingEditorScreen()));
+    await tester.pumpAndSettle();
+    final title=find.byWidgetPredicate((widget)=>widget is TextFormField&&widget.decoration?.labelText=='Başlık');
+    final description=find.byWidgetPredicate((widget)=>widget is TextFormField&&widget.decoration?.labelText=='Açıklama');
+    await tester.enterText(title,'35 ton vinç taslağı');
+    await tester.enterText(description,'Bu açıklama cihazda hesaba özel taslak olarak saklanır.');
+    await tester.pump(const Duration(milliseconds:600));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    await tester.pumpWidget(const MaterialApp(home:ListingEditorScreen()));
+    await tester.pumpAndSettle();
+    expect((tester.widget<TextFormField>(title).controller?.text),'35 ton vinç taslağı');
+    expect((tester.widget<TextFormField>(description).controller?.text),
+      'Bu açıklama cihazda hesaba özel taslak olarak saklanır.');
+    MemberAuth.user.value=const MemberIdentity(id:'draft-member-b',email:'other@example.test');
+    await tester.pumpWidget(const MaterialApp(home:ListingEditorScreen(key:ValueKey('member-b'))));
+    await tester.pumpAndSettle();
+    expect((tester.widget<TextFormField>(title).controller?.text),isEmpty);
+    MemberAuth.user.value=null;
+  });
+
   test('Home and listings tabs share the initial request', () async {
     var calls = 0;
     final client = MockClient((_) async {

@@ -1,13 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:typed_data' show BytesBuilder;
-import 'package:html/parser.dart' as html;
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'app_update.dart';
+import 'tender_match.dart';
+import 'work_intent.dart';
 import 'verified_android_installer.dart';
 import 'favorites.dart';
 import 'appearance.dart';
@@ -64,6 +64,7 @@ class MemberAuth {
   static String? _cookie;
   static bool _initialized = false;
   static bool _googleInitialized = false;
+  static int _authAttempt = 0;
 
   static Future<void> initialize() async {
     if (_initialized) return;
@@ -81,19 +82,23 @@ class MemberAuth {
 
   static Future<void> beginGoogleSignIn() async {
     if (busy.value) return;
+    final attempt = ++_authAttempt;
     busy.value = true;
     status.value = 'Google ile güvenli giriş başlatılıyor…';
     try {
       final configResponse = await http.get(GoogleSignInSettings.endpoint,
         headers: const {'Accept': 'application/json'}).timeout(const Duration(seconds: 12));
+      if (attempt != _authAttempt) return;
       final clientId = GoogleSignInSettings.clientIdFrom(configResponse);
       if (!_googleInitialized) {
         await _google.initialize(serverClientId: clientId);
+        if (attempt != _authAttempt) return;
         _googleInitialized = true;
       }
       if (!_google.supportsAuthenticate()) throw StateError('Bu cihaz Google girişini desteklemiyor.');
       status.value = 'Google hesabını seç…';
       final account = await _google.authenticate();
+      if (attempt != _authAttempt) return;
       final credential = account.authentication.idToken;
       if (credential == null || credential.isEmpty) {
         throw StateError('Google doğrulama anahtarı alınamadı. Tekrar dene.');
@@ -103,6 +108,7 @@ class MemberAuth {
         headers: const {'Content-Type': 'application/json', 'Origin': baseUrl},
         body: jsonEncode({'credential': credential, 'platform': 'android'}),
       ).timeout(const Duration(seconds: 20));
+      if (attempt != _authAttempt) return;
       Map<String, dynamic> body = {};
       try {
         final decoded = jsonDecode(utf8.decode(response.bodyBytes));
@@ -126,9 +132,10 @@ class MemberAuth {
       user.value = identity;
       status.value = 'Google hesabınla giriş yaptın.';
     } on GoogleSignInException catch (error) {
+      if (attempt != _authAttempt) return;
       status.value = switch (error.code) {
         GoogleSignInExceptionCode.canceled =>
-          'Google girişi tamamlanamadı. Android hesabı veya uygulama imza ayarı eşleşmiyor olabilir. Yeniden dene.',
+          'Google girişi iptal edildi. İstersen yeniden deneyebilirsin.',
         GoogleSignInExceptionCode.clientConfigurationError =>
           'Google Android yapılandırması uygulamayla eşleşmiyor. Paket ve imza ayarı kontrol edilmeli.',
         GoogleSignInExceptionCode.providerConfigurationError =>
@@ -138,13 +145,14 @@ class MemberAuth {
         _ => 'Google girişi tamamlanamadı. Tekrar dene.',
       };
     } catch (error) {
+      if (attempt != _authAttempt) return;
       status.value = error is StateError ? error.message : error is TimeoutException
           ? 'Google sunucusu zamanında yanıt vermedi. Tekrar dene.'
           : error is http.ClientException
               ? 'Google giriş ayarına veya doğrulama sunucusuna bağlanılamadı.'
               : 'Google girişi tamamlanamadı. Tekrar dene.';
     } finally {
-      busy.value = false;
+      if (attempt == _authAttempt) busy.value = false;
     }
   }
 
@@ -172,12 +180,14 @@ class MemberAuth {
   }
 
   static Future<void> cancelSignIn() async {
+    _authAttempt++;
     try { await _google.signOut(); } catch (_) {}
     busy.value = false;
     status.value = 'Google girişi iptal edildi.';
   }
 
   static Future<void> logout() async {
+    _authAttempt++;
     final cookie = _cookie;
     try {
       if (cookie != null) {
@@ -204,11 +214,10 @@ class YukListing {
   const YukListing({required this.id, required this.title, required this.city,
     required this.district, required this.category, required this.description,
     this.photoUrl, this.priceUnit, this.businessName, this.priceAmount,
-    this.distanceKm, this.phone = '', this.createdAt = 0, this.viewCount = 0});
+    this.distanceKm, this.createdAt = 0, this.viewCount = 0});
   final String id, title, city, district, category, description;
   final String? photoUrl, priceUnit, businessName;
   final num? distanceKm, priceAmount;
-  final String phone;
   final int createdAt, viewCount;
   factory YukListing.fromJson(Map<String, dynamic> v) {
     String s(String key) => (v[key] ?? '').toString();
@@ -219,12 +228,21 @@ class YukListing {
       priceUnit: s('price_unit').isEmpty ? null : s('price_unit'),
       businessName: [s('business_name'), s('owner_company_name'), s('owner_display_name')]
           .firstWhere((value) => value.trim().isNotEmpty, orElse: () => ''),
-      phone: s('contact_phone'), createdAt: int.tryParse(s('created_at')) ?? 0,
+      createdAt: int.tryParse(s('created_at')) ?? 0,
       viewCount: int.tryParse(s('view_count')) ?? 0,
       distanceKm: v['distance_km'] is num ? v['distance_km'] as num : null,
       priceAmount: v['price_amount'] is num ? v['price_amount'] as num : num.tryParse(s('price_amount')),
     );
   }
+}
+
+class MobileOpportunityFeed {
+  const MobileOpportunityFeed({this.items = const [], this.machines = const [],
+    this.member = false, this.limited = false});
+  final List<Map<String, dynamic>> items;
+  final List<Map<String, dynamic>> machines;
+  final bool member;
+  final bool limited;
 }
 
 class YukApi {
@@ -284,15 +302,26 @@ class YukApi {
     }
   }
 
-  Future<List<Map<String, dynamic>>> mobileFeed(String type) async {
+  Future<MobileOpportunityFeed> mobileFeed(String type) async {
     if (type != 'jobs' && type != 'tenders') throw ArgumentError.value(type);
-    final response = await client.get(Uri.parse('$baseUrl/api/mobile/$type'),
-      headers: const {'Accept': 'application/json'}).timeout(const Duration(seconds: 15));
+    final uri = type == 'jobs' ? Uri.parse('$baseUrl/api/jobs') : Uri.parse('$baseUrl/api/v12/tenders');
+    final headers = <String, String>{'Accept': 'application/json'};
+    if (type == 'tenders' && MemberAuth._cookie != null) {
+      headers.addAll(memberHeaders());
+    }
+    final response = await client.get(uri, headers: headers).timeout(const Duration(seconds: 15));
     if (response.statusCode != 200) throw StateError('Fırsatlar yüklenemedi.');
     final body = jsonDecode(utf8.decode(response.bodyBytes));
-    if (body is! Map || body['items'] is! List) throw const FormatException('Fırsat yanıtı geçersiz.');
-    return (body['items'] as List).whereType<Map>()
-      .map((item) => Map<String, dynamic>.from(item)).toList(growable: false);
+    if (body is! Map) throw const FormatException('Fırsat yanıtı geçersiz.');
+    final rows = type == 'jobs' ? body['items'] : body['opportunities'];
+    if (rows is! List) throw const FormatException('Fırsat yanıtı geçersiz.');
+    List<Map<String, dynamic>> records(Object? value) => value is List
+        ? value.whereType<Map>().map((item) => Map<String, dynamic>.from(item)).toList(growable: false)
+        : const <Map<String, dynamic>>[];
+    return MobileOpportunityFeed(
+      items: records(rows), machines: records(body['machines']),
+      member: body['member'] == true, limited: body['limited'] == true,
+    );
   }
 
   Future<List<YukListing>> nearby(double lat, double lng,
@@ -423,14 +452,53 @@ final api = YukApi();
 Future<void> _openMemberScreen(BuildContext context, Widget screen) async {
   if (!context.mounted) return;
   if (MemberAuth.user.value == null) {
-    MemberAuth.status.value = 'İlanlarını yönetmek için önce Google ile giriş yap.';
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Devam etmek için Google ile giriş yap.')));
-    return;
+    final signedIn = await Navigator.of(context).push<bool>(MaterialPageRoute<bool>(
+      builder: (_) => const MemberSignInScreen(),
+    ));
+    if (signedIn != true || MemberAuth.user.value == null || !context.mounted) return;
   }
   await Navigator.of(context).push<void>(MaterialPageRoute<void>(
     builder: (_) => screen,
   ));
+}
+
+class MemberSignInScreen extends StatefulWidget {
+  const MemberSignInScreen({super.key});
+  @override State<MemberSignInScreen> createState() => _MemberSignInScreenState();
+}
+
+class _MemberSignInScreenState extends State<MemberSignInScreen> {
+  Future<void> signIn() async {
+    await MemberAuth.beginGoogleSignIn();
+    if (mounted && MemberAuth.user.value != null) Navigator.of(context).pop(true);
+  }
+
+  @override Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Hesabınla devam et')),
+    body: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 460),
+      child: Padding(padding: const EdgeInsets.all(22), child: Column(
+        mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Icon(Icons.account_circle_outlined, size: 56),
+          const SizedBox(height: 12),
+          Text('İlan vermek için giriş yap', textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900)),
+          const SizedBox(height: 8),
+          const Text('Girişten sonra seçtiğin ilan formu açılacak.', textAlign: TextAlign.center),
+          const SizedBox(height: 18),
+          ValueListenableBuilder<bool>(valueListenable: MemberAuth.busy,
+            builder: (context, busy, _) => FilledButton.icon(
+              onPressed: busy ? null : signIn,
+              icon: busy ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.login_rounded),
+              label: Text(busy ? 'Google açılıyor…' : 'Google ile devam et'),
+            )),
+          ValueListenableBuilder<String>(valueListenable: MemberAuth.status,
+            builder: (context, status, _) => status.isEmpty ? const SizedBox.shrink()
+              : Padding(padding: const EdgeInsets.only(top: 12), child: Text(status, textAlign: TextAlign.center))),
+        ],
+      )),
+    )),
+  );
 }
 Future<void> openSite(BuildContext context, String path) async {
   if (!context.mounted) return;
@@ -442,7 +510,7 @@ Future<void> openSite(BuildContext context, String path) async {
       ));
       return;
     case '/ilan-ver/':
-      _openMemberScreen(context, const ListingEditorScreen());
+      unawaited(_openMemberScreen(context, const ListingEditorScreen()));
       return;
     case '/is-talepleri/':
       await Navigator.of(context).push(MaterialPageRoute<void>(
@@ -632,21 +700,24 @@ class _ShellState extends State<Shell> {
     body: SafeArea(child: Center(child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 760),
       child: IndexedStack(index: tab, children: [
-        Opportunities(onExplore: () => openTab(1), onNearby: () => openTab(2), onRoadHelp: () => openTab(3)),
-        if (openedTabs.contains(1)) const ListingsScreen() else const SizedBox.shrink(),
-        if (openedTabs.contains(2)) Nearby(onBrowse: () => openTab(1)) else const SizedBox.shrink(),
-        if (openedTabs.contains(3)) const Nearby(roadside: true) else const SizedBox.shrink(),
-        if (openedTabs.contains(4)) const Account() else const SizedBox.shrink(),
+        Opportunities(onExplore: () => Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(appBar: AppBar(title: Text('İlanları keşfet')), body: ListingsScreen()))),
+          onNearby: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(appBar: AppBar(title: Text('Yakınımda')), body: Nearby()))),
+          onRoadHelp: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(appBar: AppBar(title: Text('Konya yol yardım')),
+              body: Nearby(roadside: true, initialCity: 'Konya'))),
+          onOpportunities: () => openTab(1)),
+        if (openedTabs.contains(1)) const OpportunityHub() else const SizedBox.shrink(),
+        if (openedTabs.contains(2)) const Account() else const SizedBox.shrink(),
       ]),
     ))),
     bottomNavigationBar: NavigationBar(
       selectedIndex: tab,
       onDestinationSelected: openTab,
       destinations: const [
-        NavigationDestination(icon: Icon(Icons.work_outline_rounded), label: 'Ana Sayfa'),
-        NavigationDestination(icon: Icon(Icons.search_rounded), label: 'Keşfet'),
-        NavigationDestination(icon: Icon(Icons.near_me_outlined), label: 'Yakınımda'),
-        NavigationDestination(icon: Icon(Icons.car_repair_outlined), label: 'Yol yardım'),
+        NavigationDestination(icon: Icon(Icons.explore_outlined), label: 'Keşfet'),
+        NavigationDestination(icon: Icon(Icons.work_outline_rounded), label: 'Fırsatlar'),
         NavigationDestination(icon: Icon(Icons.person_outline_rounded), label: 'Hesabım'),
       ],
     ),
@@ -654,31 +725,49 @@ class _ShellState extends State<Shell> {
 }
 
 class Opportunities extends StatefulWidget {
-  const Opportunities({super.key, required this.onExplore, required this.onNearby, required this.onRoadHelp});
-  final VoidCallback onExplore, onNearby, onRoadHelp;
+  const Opportunities({super.key, required this.onExplore, required this.onNearby,
+    required this.onRoadHelp, required this.onOpportunities, this.client});
+  final VoidCallback onExplore, onNearby, onRoadHelp, onOpportunities;
+  final YukApi? client;
   @override State<Opportunities> createState() => _OpportunitiesState();
 }
 class _OpportunitiesState extends State<Opportunities> {
   late Future<List<YukListing>> future;
+  final workQuery = TextEditingController();
+  YukApi get source => widget.client ?? api;
 
   @override
   void initState() {
     super.initState();
-    future = api.initialListings();
+    future = source.initialListings();
   }
 
   Future<void> refresh() async {
-    final next = api.listings();
+    final next = source.listings();
     setState(() => future = next);
     try { await next; } catch (_) {}
   }
 
-  void search(String query) {
+  @override void dispose() { workQuery.dispose(); super.dispose(); }
+
+  Future<void> search(String query) async {
     if (query.trim().isEmpty) return;
-    Navigator.of(context).push(MaterialPageRoute<void>(
+    final index = await DistrictIndex.load();
+    if (!mounted) return;
+    final intent = WorkIntent.parse(query, {
+      for (final entry in index.places.entries) entry.key: entry.value.keys.toList(growable: false),
+    });
+    final request = await showModalBottomSheet<WorkSearchRequest>(context: context,
+      isScrollControlled: true, useSafeArea: true,
+      builder: (_) => WorkIntentReview(intent: intent, places: index.places));
+    if (request == null || !mounted) return;
+    final terms = [if (request.district.isNotEmpty) request.district,
+      if (request.capacityTons != null) '${request.capacityTons} ton'].join(' ');
+    await Navigator.of(context).push<void>(MaterialPageRoute<void>(
       builder: (_) => Scaffold(
         appBar: AppBar(title: const Text('İlanları keşfet')),
-        body: ListingsScreen(initialQuery: query.trim()),
+        body: ListingsScreen(initialQuery: terms, initialCity: request.city,
+          initialCategory: request.category, client: widget.client),
       ),
     ));
   }
@@ -745,8 +834,11 @@ class _OpportunitiesState extends State<Opportunities> {
             textInputAction: TextInputAction.search,
             onSubmitted: search,
             decoration: InputDecoration(
-              hintText: 'Şehir, ekipman veya hizmet ara',
+              hintText: 'İşi tarif et · Örn. Kahramankazan’da 35 tonluk vinç',
               prefixIcon: const Icon(Icons.search_rounded),
+              controller: workQuery,
+              suffixIcon: IconButton(tooltip: 'Ara', onPressed: () => search(workQuery.text),
+                icon: const Icon(Icons.arrow_forward_rounded)),
             ),
           ),
           const SizedBox(height: 20),
@@ -759,6 +851,9 @@ class _OpportunitiesState extends State<Opportunities> {
               label: const Text('İlan ver'),
             ),
           ]),
+          const SizedBox(height: 10),
+          AccountLink(icon: Icons.work_outline_rounded, title: 'Fırsatları gör',
+            subtitle: 'İş talepleri ve doğrulanmış ihale duyuruları', onTap: widget.onOpportunities),
           Row(children: [
             Expanded(child: _HomeAction(
               icon: Icons.location_searching_rounded, title: 'Yakınımda',
@@ -790,7 +885,7 @@ class _OpportunitiesState extends State<Opportunities> {
                   scrollDirection: Axis.horizontal,
                   itemCount: items.take(10).length,
                   separatorBuilder: (_, _) => const SizedBox(width: 12),
-                  itemBuilder: (context, index) => _HomeListingTile(item: items[index]),
+                  itemBuilder: (context, index) => _HomeListingTile(item: items[index], client: widget.client),
                 ),
               );
             },
@@ -808,6 +903,87 @@ class _OpportunitiesState extends State<Opportunities> {
       ),
     );
   }
+}
+
+class WorkSearchRequest {
+  const WorkSearchRequest({required this.city, required this.district,
+    required this.category, required this.capacityTons});
+  final String city, district, category;
+  final int? capacityTons;
+}
+
+class WorkIntentReview extends StatefulWidget {
+  const WorkIntentReview({super.key, required this.intent, required this.places});
+  final WorkIntent intent;
+  final Map<String, Map<String, GeoPoint>> places;
+  @override State<WorkIntentReview> createState() => _WorkIntentReviewState();
+}
+
+class _WorkIntentReviewState extends State<WorkIntentReview> {
+  late String city, district, category;
+  late final TextEditingController capacity;
+  static const categories = <String, String>{
+    'all': 'Belirtme', 'crane': 'Vinç', 'tow': 'Çekici', 'mobile_tire': 'Mobil lastikçi',
+    'basket': 'Sepetli platform', 'manlift': 'Manlift', 'machine': 'İş makinesi',
+    'lift': 'Nakliyat asansörü',
+  };
+
+  @override void initState() {
+    super.initState();
+    city = widget.places.containsKey(widget.intent.city) ? widget.intent.city : '';
+    district = widget.places[city]?.containsKey(widget.intent.district) == true ? widget.intent.district : '';
+    category = categories.containsKey(widget.intent.category) ? widget.intent.category : 'all';
+    capacity = TextEditingController(text: widget.intent.capacityTons?.toString() ?? '');
+  }
+
+  @override void dispose() { capacity.dispose(); super.dispose(); }
+
+  void submit() {
+    final value = capacity.text.trim().isEmpty ? null : int.tryParse(capacity.text.trim());
+    if (capacity.text.trim().isNotEmpty && (value == null || value < 1 || value > 10000)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Tonajı 1–10.000 arasında tam sayı olarak yaz.')));
+      return;
+    }
+    Navigator.of(context).pop(WorkSearchRequest(city: city, district: district,
+      category: category, capacityTons: value));
+  }
+
+  @override Widget build(BuildContext context) => Padding(
+    padding: EdgeInsets.fromLTRB(18, 18, 18, 18 + MediaQuery.viewInsetsOf(context).bottom),
+    child: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      Text('Aradığın işi doğrula', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900)),
+      const SizedBox(height: 5),
+      const Text('Yazdıklarından bulduğumuz filtreleri düzenleyebilirsin.'),
+      if (widget.intent.ambiguousLocation) const Padding(padding: EdgeInsets.only(top: 8),
+        child: Text('Bu yer adı birden fazla konuma uyuyor. İl ve ilçeyi seç.')),
+      if (widget.intent.ambiguousCategory) const Padding(padding: EdgeInsets.only(top: 8),
+        child: Text('Kategori net değil. Bir kategori seç veya Belirtme olarak bırak.')),
+      if (widget.intent.ambiguousCapacity) const Padding(padding: EdgeInsets.only(top: 8),
+        child: Text('Birden fazla tonaj bulundu; tek makine tonajı varsaymadım.')),
+      const SizedBox(height: 14),
+      DropdownButtonFormField<String>(initialValue: city, isExpanded: true,
+        decoration: const InputDecoration(labelText: 'İl'),
+        items: [const DropdownMenuItem(value: '', child: Text('İl seç')),
+          for (final name in widget.places.keys) DropdownMenuItem(value: name, child: Text(name))],
+        onChanged: (value) => setState(() { city = value ?? ''; district = ''; }),
+      ),
+      if (city.isNotEmpty) DropdownButtonFormField<String>(key: ValueKey(city), initialValue: district, isExpanded: true,
+        decoration: const InputDecoration(labelText: 'İlçe (isteğe bağlı)'),
+        items: [const DropdownMenuItem(value: '', child: Text('Tüm ilçeler')),
+          for (final name in widget.places[city]!.keys) DropdownMenuItem(value: name, child: Text(name))],
+        onChanged: (value) => setState(() => district = value ?? ''),
+      ),
+      DropdownButtonFormField<String>(initialValue: category, isExpanded: true,
+        decoration: const InputDecoration(labelText: 'Makine / hizmet'),
+        items: [for (final entry in categories.entries) DropdownMenuItem(value: entry.key, child: Text(entry.value))],
+        onChanged: (value) => setState(() => category = value ?? 'all'),
+      ),
+      TextField(controller: capacity, keyboardType: TextInputType.number,
+        decoration: const InputDecoration(labelText: 'Tonaj (isteğe bağlı)', suffixText: 'ton')),
+      const SizedBox(height: 16),
+      FilledButton.icon(onPressed: submit, icon: const Icon(Icons.search_rounded), label: const Text('İlanları göster')),
+    ])),
+  );
 }
 
 class _HomeAction extends StatelessWidget {
@@ -842,8 +1018,9 @@ class _HomeAction extends StatelessWidget {
 }
 
 class _HomeListingTile extends StatelessWidget {
-  const _HomeListingTile({required this.item});
+  const _HomeListingTile({required this.item, this.client});
   final YukListing item;
+  final YukApi? client;
 
   @override
   Widget build(BuildContext context) {
@@ -856,7 +1033,7 @@ class _HomeListingTile extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-            builder: (_) => ListingDetail(itemId: item.id),
+            builder: (_) => ListingDetail(itemId: item.id, client: client),
           )),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             SizedBox(
@@ -957,8 +1134,10 @@ class ShortcutCard extends StatelessWidget {
 }
 
 class ListingsScreen extends StatefulWidget {
-  const ListingsScreen({super.key, this.initialQuery = ''});
-  final String initialQuery;
+  const ListingsScreen({super.key, this.initialQuery = '', this.initialCity = '',
+    this.initialCategory = 'all', this.client});
+  final String initialQuery, initialCity, initialCategory;
+  final YukApi? client;
   @override State<ListingsScreen> createState() => _ListingsState();
 }
 class _ListingsState extends State<ListingsScreen> {
@@ -971,6 +1150,7 @@ class _ListingsState extends State<ListingsScreen> {
   bool hasMore=true,loadingMore=false,offline=false;
   int generation=0;
   late Future<List<YukListing>> future;
+  YukApi get source => widget.client ?? api;
   static const filters=<String,String>{
     'all':'Tümü','crane':'Vinç','tow':'Çekici','basket':'Sepetli',
     'mobile_tire':'Lastik','manlift':'Manlift','machine':'Makine',
@@ -979,12 +1159,13 @@ class _ListingsState extends State<ListingsScreen> {
   @override void initState(){
     super.initState();
     search.text=widget.initialQuery;
+    category=filters.containsKey(widget.initialCategory)?widget.initialCategory:'all';
     scroll.addListener(checkForMore);
     future=firstPage(generation);
   }
   Future<List<YukListing>> firstPage(int requestGeneration)async{
     final requestedQuery=search.text,requestedCategory=category;
-    final page=await api.listingPage(query:requestedQuery,category:requestedCategory);
+    final page=await source.listingPage(query:requestedQuery,category:requestedCategory,city:widget.initialCity);
     if(mounted&&generation==requestGeneration)setState((){cursor=page.nextCursor;hasMore=cursor!=null;offline=page.offline;});
     return page.items;
   }
@@ -1010,7 +1191,8 @@ class _ListingsState extends State<ListingsScreen> {
     final requestedQuery=search.text,requestedCategory=category;
     setState(()=>loadingMore=true);
     try{
-      final page=await api.listingPage(query:requestedQuery,category:requestedCategory,cursor:requestedCursor);
+      final page=await source.listingPage(query:requestedQuery,category:requestedCategory,
+        city:widget.initialCity,cursor:requestedCursor);
       if(!mounted||generation!=requestGeneration)return;
       setState((){
         appended.addAll(page.items);
@@ -1028,7 +1210,8 @@ class _ListingsState extends State<ListingsScreen> {
   @override Widget build(BuildContext context)=>Column(children:[
     Padding(padding:const EdgeInsets.fromLTRB(18,14,18,0),child:Column(
       crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Text('İlanlar',style:Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight:FontWeight.w900)),
+        Text([widget.initialCity, if (widget.initialCity.isNotEmpty) 'İlanları', if (widget.initialCity.isEmpty) 'İlanlar'].join(' · '),
+          style:Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight:FontWeight.w900)),
         const SizedBox(height:3),
         Text('Şehir, kategori ve ekipman türüne göre ara.',
           style:Theme.of(context).textTheme.bodySmall?.copyWith(color:Theme.of(context).colorScheme.onSurfaceVariant)),
@@ -1058,7 +1241,7 @@ class _ListingsState extends State<ListingsScreen> {
         controller:scroll,padding:const EdgeInsets.fromLTRB(18,4,18,20),
         physics:const AlwaysScrollableScrollPhysics(),
         itemCount:items.length+(loadingMore?1:0),
-        itemBuilder:(context,i)=>i<items.length?ListingCard(item:items[i]):
+        itemBuilder:(context,i)=>i<items.length?ListingCard(item:items[i],client:widget.client):
           const Padding(padding:EdgeInsets.all(20),child:Center(child:CircularProgressIndicator())),
       ));
     })),
@@ -1066,34 +1249,41 @@ class _ListingsState extends State<ListingsScreen> {
 }
 
 class OpportunityHub extends StatefulWidget {
-  const OpportunityHub({super.key, this.initialTab = 0});
+  const OpportunityHub({super.key, this.initialTab = 0, this.client});
   final int initialTab;
+  final YukApi? client;
   @override State<OpportunityHub> createState() => _OpportunityHubState();
 }
 class _OpportunityHubState extends State<OpportunityHub> {
   late int tab;
   final search = TextEditingController();
   String query = '';
-  late Future<List<Map<String, dynamic>>> future;
+  late Future<MobileOpportunityFeed> future;
+  YukApi get source => widget.client ?? api;
 
   @override void initState() {
     super.initState();
     tab = widget.initialTab == 1 ? 1 : 0;
-    future = api.mobileFeed(tab == 0 ? 'jobs' : 'tenders');
+    future = source.mobileFeed(tab == 0 ? 'jobs' : 'tenders');
   }
   void select(int value) => setState(() {
     tab = value; query = ''; search.clear();
-    future = api.mobileFeed(value == 0 ? 'jobs' : 'tenders');
+    future = source.mobileFeed(value == 0 ? 'jobs' : 'tenders');
   });
   Future<void> refresh() async {
-    final next = api.mobileFeed(tab == 0 ? 'jobs' : 'tenders');
+    final next = source.mobileFeed(tab == 0 ? 'jobs' : 'tenders');
     setState(() => future = next);
     try { await next; } catch (_) {}
   }
   void showDetails(Map<String, dynamic> item) {
     final place = [item['city'], item['district']].whereType<String>().where((v) => v.isNotEmpty).join(' · ');
     final organization = (item['organization'] ?? item['category'] ?? item['service_type'] ?? '').toString();
-    final summary = (item['public_summary'] ?? item['description'] ?? '').toString().trim();
+    final summary = (item['public_summary'] ?? item['summary'] ?? item['description'] ?? '').toString().trim();
+    final rawDate = item['actionAt'] ?? item['deadline'] ?? item['published_at'] ?? item['created_at'];
+    final eventDate = opportunityDate(rawDate);
+    final actionLabel = (item['actionLabel'] ?? (tab == 1 ? 'İhale tarihi' : 'Başlangıç tarihi')).toString();
+    final verified = item['actionTimeVerified'] == true;
+    final sourceUrl = opportunityOfficialUrl(item['officialUrl']);
     showDialog<void>(context: context, builder: (dialog) => AlertDialog(
       title: Text((item['title'] ?? 'Fırsat ayrıntısı').toString()),
       content: SingleChildScrollView(child: Column(
@@ -1104,11 +1294,19 @@ class _OpportunityHubState extends State<OpportunityHub> {
             padding: const EdgeInsets.only(top: 10), child: Text(organization)),
           if (place.isNotEmpty) Padding(
             padding: const EdgeInsets.only(top: 6), child: Text(place)),
+          if (eventDate != null) Padding(padding: const EdgeInsets.only(top: 8),
+            child: Text('$actionLabel · ${formatOpportunityDate(eventDate)}${tab == 1 ? (verified ? ' · doğrulandı' : ' · teyit et') : ''}')),
           const Divider(height: 24),
           Text(summary.isEmpty ? 'Bu kayıt için ek açıklama paylaşılmamış.' : summary),
+          if (tab == 1 && item['offerScope'] == 'whole') const Padding(padding: EdgeInsets.only(top: 10),
+            child: Text('Teklif kapsamı: İşin tamamı. Kendi makine eşleşmeni ayrıca kontrol et.')),
         ],
       )),
-      actions: [TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Kapat'))],
+      actions: [
+        if (sourceUrl != null) TextButton(onPressed: () => unawaited(launchUrl(sourceUrl, mode: LaunchMode.externalApplication)),
+          child: const Text('Resmî kaynağı aç')),
+        TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Kapat')),
+      ],
     ));
   }
   @override void dispose() { search.dispose(); super.dispose(); }
@@ -1138,16 +1336,22 @@ class _OpportunityHubState extends State<OpportunityHub> {
         ),
         onChanged: (value) => setState(() => query = value.trim().toLowerCase()),
       )),
-      Expanded(child: FutureBuilder<List<Map<String, dynamic>>>(
+      if (tab == 1) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+        child: OutlinedButton.icon(
+          icon: const Icon(Icons.engineering_outlined), label: const Text('Makineme uygun işler'),
+          onPressed: () => unawaited(_openMemberScreen(context, const MachineJobsScreen())),
+        )),
+      Expanded(child: FutureBuilder<MobileOpportunityFeed>(
         future: future,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) return const Loading();
           if (snapshot.hasError) return Retry(onTap: refresh);
-          final items = snapshot.data ?? const <Map<String, dynamic>>[];
+          final feed = snapshot.data ?? const MobileOpportunityFeed();
+          final items = feed.items;
           final visible = items.where((item) {
             final place = [item['city'], item['district']].whereType<String>().join(' ');
             final organization = item['organization'] ?? item['category'] ?? item['service_type'] ?? '';
-            final summary = item['public_summary'] ?? item['description'] ?? '';
+            final summary = item['public_summary'] ?? item['summary'] ?? item['description'] ?? '';
             return [item['title'], place, organization, summary].join(' ').toLowerCase().contains(query);
           }).toList(growable: false);
           if (visible.isEmpty) return RefreshIndicator(
@@ -1162,19 +1366,21 @@ class _OpportunityHubState extends State<OpportunityHub> {
           return RefreshIndicator(onRefresh: refresh, child: ListView.builder(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
-            itemCount: visible.length,
+            itemCount: visible.length + (feed.limited ? 1 : 0),
             itemBuilder: (context, index) {
+              if (index == visible.length) return const Padding(padding: EdgeInsets.all(12),
+                child: Text('Bu liste sunucunun herkese açık sonuç sınırını kullanır.'));
               final item = visible[index];
               final place = [item['city'], item['district']].whereType<String>()
                 .where((v) => v.trim().isNotEmpty).join(' · ');
-              final summary = (item['public_summary'] ?? item['description'] ?? '').toString().trim();
+              final summary = (item['public_summary'] ?? item['summary'] ?? item['description'] ?? '').toString().trim();
               final organization = (item['organization'] ?? item['category'] ?? item['service_type'] ?? '').toString().trim();
-              final published = item['public_at'] ?? item['published_at'] ?? item['created_at'];
-              final date = published is num && published > 0
-                ? DateTime.fromMillisecondsSinceEpoch((published < 100000000000 ? published * 1000 : published).round())
-                : DateTime.tryParse(published?.toString() ?? '');
+              final published = item['public_at'] ?? item['published_at'] ?? item['published'] ?? item['created_at'];
+              final date = opportunityDate(published);
+              final eventDate = opportunityDate(item['actionAt'] ?? item['deadline']);
               final age = date == null ? null : DateTime.now().difference(date);
               final isNew = tab == 1 && age != null && !age.isNegative && age.inHours < 24;
+              final official = opportunityOfficialUrl(item['officialUrl']);
               return Card(margin: const EdgeInsets.only(bottom: 10),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(16),
@@ -1196,9 +1402,15 @@ class _OpportunityHubState extends State<OpportunityHub> {
                       if (place.isNotEmpty) Padding(
                         padding: const EdgeInsets.only(top: 6),
                         child: Text(place, style: Theme.of(context).textTheme.bodySmall)),
+                      if (eventDate != null) Padding(padding: const EdgeInsets.only(top: 6),
+                        child: Text('${item['actionLabel'] ?? (tab == 1 ? 'İhale tarihi' : 'Başlangıç tarihi')} · ${formatOpportunityDate(eventDate)}${tab == 1 ? (item['actionTimeVerified'] == true ? ' · doğrulandı' : ' · teyit et') : ''}',
+                          style: Theme.of(context).textTheme.bodySmall)),
                       if (summary.isNotEmpty) Padding(
                         padding: const EdgeInsets.only(top: 8),
                         child: Text(summary, maxLines: 3, overflow: TextOverflow.ellipsis)),
+                      if (official != null) Align(alignment: Alignment.centerLeft, child: TextButton.icon(
+                        onPressed: () => unawaited(launchUrl(official, mode: LaunchMode.externalApplication)),
+                        icon: const Icon(Icons.open_in_new_rounded, size: 18), label: const Text('Resmî kaynak'))),
                       Align(alignment: Alignment.centerRight, child: TextButton(
                         onPressed: () => showDetails(item), child: const Text('Uygulama içinde incele'))),
                     ],
@@ -1211,6 +1423,149 @@ class _OpportunityHubState extends State<OpportunityHub> {
       )),
     ]),
   );
+}
+
+class MachineJobsScreen extends StatefulWidget {
+  const MachineJobsScreen({super.key, this.client});
+  final YukApi? client;
+  @override State<MachineJobsScreen> createState() => _MachineJobsScreenState();
+}
+
+class _MachineJobsScreenState extends State<MachineJobsScreen> {
+  YukApi get source => widget.client ?? api;
+  late Future<({List<Map<String, dynamic>> machines, MobileOpportunityFeed feed})> future;
+  String selectedId = '';
+
+  @override void initState() { super.initState(); future = load(); }
+
+  Future<({List<Map<String, dynamic>> machines, MobileOpportunityFeed feed})> load() async {
+    final values = await Future.wait<Object>([source.myListings(), source.mobileFeed('tenders')]);
+    final mine = values[0] as List<Map<String, dynamic>>;
+    final feed = values[1] as MobileOpportunityFeed;
+    final byId = <String, Map<String, dynamic>>{};
+    for (final item in [...feed.machines, ...mine]) {
+      final id = (item['id'] ?? '').toString();
+      if (id.isNotEmpty && (item['category'] ?? '') != 'operator') byId[id] = item;
+    }
+    return (machines: byId.values.toList(growable: false), feed: feed);
+  }
+
+  Future<void> refresh() async {
+    final next = load(); setState(() => future = next);
+    try { await next; } catch (_) {}
+  }
+
+  Future<void> _addMachine() async {
+    await _openMemberScreen(context, const ListingEditorScreen());
+    if (mounted) await refresh();
+  }
+
+  @override Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Makineme uygun işler'), actions: [
+      IconButton(tooltip: 'Yenile', onPressed: refresh, icon: const Icon(Icons.refresh_rounded)),
+    ]),
+    body: FutureBuilder<({List<Map<String, dynamic>> machines, MobileOpportunityFeed feed})>(
+      future: future, builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) return const Loading();
+        if (snapshot.hasError) return Retry(onTap: refresh);
+        final data = snapshot.data!;
+        final machines = data.machines;
+        if (machines.isEmpty) return ListView(physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(20), children: [
+            const Empty('Hesabında eşleştirecek makine ilanı yok.'),
+            FilledButton.icon(onPressed: _addMachine, icon: const Icon(Icons.add_rounded),
+              label: const Text('Makine ilanı ekle')),
+            const SizedBox(height: 14),
+            OutlinedButton(onPressed: () => Navigator.of(context).push<void>(MaterialPageRoute<void>(
+              builder: (_) => OpportunityHub(initialTab: 1, client: widget.client))),
+              child: const Text('Herkese açık ihaleleri gör')),
+          ]);
+        final machine = machines.firstWhere((item) => item['id'] == selectedId,
+          orElse: () => machines.first);
+        final matches = data.feed.items.map((tender) => (tender: tender,
+          match: matchMachineToTender(machine, tender)))
+          .where((row) => row.match.fit != TenderFit.noMatch).toList(growable: false);
+        return RefreshIndicator(onRefresh: refresh, child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 28), children: [
+            Text('Makine seç', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
+            const SizedBox(height: 7),
+            DropdownButtonFormField<String>(key: ValueKey(machine['id']),
+              initialValue: (machine['id'] ?? '').toString(), isExpanded: true,
+              items: [for (final item in machines) DropdownMenuItem(
+                value: (item['id'] ?? '').toString(), child: Text((item['title'] ?? 'Makine').toString(),
+                  maxLines: 1, overflow: TextOverflow.ellipsis))],
+              onChanged: (value) => setState(() => selectedId = value ?? ''),
+            ),
+            const SizedBox(height: 8),
+            Text('Eşleşme, ilandaki kategori ve açıkça yazılmış teknik bilgilerle hesaplanır. İhale koşullarını kurumdan teyit et.',
+              style: Theme.of(context).textTheme.bodySmall),
+            if (data.feed.limited) const Padding(padding: EdgeInsets.only(top: 8),
+              child: Text('Sunucunun herkese açık ihale sınırı uygulanıyor.')),
+            const SizedBox(height: 14),
+            if (matches.isEmpty) Empty(data.feed.items.isEmpty
+              ? 'Şu anda yayınlanmış ihale fırsatı yok.'
+              : 'Bu makineyle eşleşen yayımlanmış fırsat bulunamadı.'),
+            for (final row in matches) _tenderMatchCard(context, row.tender, row.match),
+          ],
+        ));
+      },
+    ),
+  );
+
+  Widget _tenderMatchCard(BuildContext context, Map<String, dynamic> tender, TenderMatch match) {
+    final place = (tender['locationLabel'] ?? [tender['city'], tender['district']]
+      .whereType<String>().where((v) => v.isNotEmpty).join(' · ')).toString();
+    final summary = (tender['summary'] ?? tender['public_summary'] ?? '').toString().trim();
+    final event = opportunityDate(tender['actionAt'] ?? tender['deadline']);
+    final sourceUrl = opportunityOfficialUrl(tender['officialUrl']);
+    final (label, color) = switch (match.fit) {
+      TenderFit.match => ('Koşulları karşılıyor', Theme.of(context).colorScheme.primary),
+      TenderFit.partial => ('Bazı kalemlerle eşleşiyor', Theme.of(context).colorScheme.tertiary),
+      TenderFit.unknown => ('Teknik bilgi gerekli', Theme.of(context).colorScheme.error),
+      TenderFit.noMatch => ('Uygun değil', Theme.of(context).colorScheme.onSurfaceVariant),
+    };
+    return Card(margin: const EdgeInsets.only(bottom: 11), child: Padding(
+      padding: const EdgeInsets.all(15), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Chip(visualDensity: VisualDensity.compact, label: Text(label),
+          labelStyle: TextStyle(color: color, fontWeight: FontWeight.w800)),
+        Text((tender['title'] ?? 'İhale fırsatı').toString(),
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900)),
+        if ((tender['organization'] ?? '').toString().isNotEmpty) Padding(padding: const EdgeInsets.only(top: 5),
+          child: Text(tender['organization'].toString(), style: Theme.of(context).textTheme.bodySmall)),
+        if (place.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 5), child: Text(place)),
+        if (event != null) Padding(padding: const EdgeInsets.only(top: 5), child: Text(
+          '${tender['actionLabel'] ?? 'İhale tarihi'} · ${formatOpportunityDate(event)}${tender['actionTimeVerified'] == true ? ' · doğrulandı' : ' · teyit et'}')),
+        const SizedBox(height: 8),
+        Text(match.reason, style: const TextStyle(fontWeight: FontWeight.w700)),
+        if (summary.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 7), child: Text(summary, maxLines: 3, overflow: TextOverflow.ellipsis)),
+        if (tender['offerScope'] == 'whole' && tender['partialOffers'] != true) const Padding(padding: EdgeInsets.only(top: 7),
+          child: Text('Teklif işin tamamı için veriliyor; bu eşleşme tüm işi karşıladığın anlamına gelmez.')),
+        if (sourceUrl != null) Align(alignment: Alignment.centerRight, child: TextButton.icon(
+          onPressed: () => unawaited(launchUrl(sourceUrl, mode: LaunchMode.externalApplication)),
+          icon: const Icon(Icons.open_in_new_rounded, size: 18), label: const Text('Resmî kaynağı aç'))),
+      ]),
+    ));
+  }
+}
+
+DateTime? opportunityDate(Object? value) {
+  if (value is num && value > 0) {
+    return DateTime.fromMillisecondsSinceEpoch((value < 100000000000 ? value * 1000 : value).round());
+  }
+  if (value is String) return DateTime.tryParse(value);
+  return null;
+}
+
+String formatOpportunityDate(DateTime value) {
+  String two(int number) => number.toString().padLeft(2, '0');
+  return '${two(value.day)}.${two(value.month)}.${value.year} ${two(value.hour)}:${two(value.minute)}';
+}
+
+Uri? opportunityOfficialUrl(Object? value) {
+  final uri = value is String ? Uri.tryParse(value.trim()) : null;
+  if (uri == null || uri.scheme != 'https' || uri.host.isEmpty || uri.userInfo.isNotEmpty) return null;
+  return uri;
 }
 
 class FavoriteListings extends StatefulWidget {
@@ -1355,15 +1710,8 @@ class _AccountState extends State<Account> {
   }
 
   Future<void> _openMember(Widget screen) async {
-    if (MemberAuth.user.value == null) {
-      MemberAuth.status.value = 'İlanlarını yönetmek için önce Google ile giriş yap.';
-      if (scroll.hasClients) await scroll.animateTo(0,
-        duration: const Duration(milliseconds: 280), curve: Curves.easeOut);
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Devam etmek için Google ile giriş yap.')));
-      return;
-    }
-    await _open(screen);
+    await _openMemberScreen(context, screen);
+    if (mounted) _reload();
   }
 
   void _openListings() => unawaited(_open(Scaffold(
@@ -1412,6 +1760,9 @@ class _AccountState extends State<Account> {
         AccountLink(icon: Icons.add_circle_outline_rounded, title: 'İlan ver',
           subtitle: 'Makine veya operatör ilanı oluştur',
           onTap: () => unawaited(_openMember(const ListingEditorScreen()))),
+        AccountLink(icon: Icons.engineering_outlined, title: 'Makineme uygun işler',
+          subtitle: 'İhale koşullarını kendi ilanlarınla karşılaştır',
+          onTap: () => unawaited(_openMember(const MachineJobsScreen()))),
         const SizedBox(height: 14),
         Text('Keşfet ve takip et', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900)),
         const SizedBox(height: 8),
@@ -1663,6 +2014,19 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
       'approved' => colors.primary, 'pending' => colors.tertiary,
       'flagged' || 'rejected' => colors.error, _ => colors.onSurfaceVariant,
     };
+    final price = listingPriceText(
+      item['price_amount'] is num ? item['price_amount'] as num : num.tryParse('${item['price_amount'] ?? ''}'),
+      item['price_unit']?.toString(),
+    );
+    DateTime? unixDate(Object? value) {
+      final seconds = value is num ? value.toInt() : int.tryParse('$value');
+      if (seconds == null || seconds <= 0) return null;
+      return DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+    }
+    final paidUntil = unixDate(item['paid_until']);
+    final trialUntil = unixDate(item['trial_expires_at']);
+    final expiry = paidUntil != null && paidUntil.isAfter(DateTime.now()) ? paidUntil : trialUntil;
+    final hasMetrics = ['views', 'phone_clicks', 'whatsapp_clicks'].any(item.containsKey);
     return Card(margin: const EdgeInsets.only(bottom: 10), child: ListTile(
       contentPadding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
       leading: CircleAvatar(backgroundColor: color.withValues(alpha: .12),
@@ -1672,6 +2036,15 @@ class _MyListingsScreenState extends State<MyListingsScreen> {
       subtitle: Padding(padding: const EdgeInsets.only(top: 5),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (location.isNotEmpty) Text(location, maxLines: 1, overflow: TextOverflow.ellipsis),
+          const SizedBox(height: 4),
+          Text(price, style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            fontWeight: FontWeight.w700, color: colors.primary)),
+          if (expiry != null) Padding(padding: const EdgeInsets.only(top: 3),
+            child: Text('Yayın süresi: ${expiry.day.toString().padLeft(2, '0')}.${expiry.month.toString().padLeft(2, '0')}.${expiry.year}',
+              style: Theme.of(context).textTheme.bodySmall)),
+          if (hasMetrics) Padding(padding: const EdgeInsets.only(top: 3),
+            child: Text('Görüntülenme ${item['views'] ?? 0} · Arama ${item['phone_clicks'] ?? 0} · WhatsApp ${item['whatsapp_clicks'] ?? 0}',
+              maxLines: 2, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall)),
           const SizedBox(height: 5),
           Wrap(spacing: 7, runSpacing: 5, children: [
             Container(
@@ -1764,6 +2137,15 @@ class _ListingEditorScreenState extends State<ListingEditorScreen>{
   final photos=<({Uint8List bytes,String mime})>[];
   DistrictIndex? locationIndex;
   String category='crane';
+  static const priceUnits=<String,String>{
+    'teklif':'Teklif alınır','arayiniz':'Fiyat için arayınız','günlük':'Günlük',
+    'saatlik':'Saatlik','sefer':'İş başı','aylık':'Aylık',
+  };
+  String priceUnit='teklif';
+  String? originalPriceUnit;
+  bool priceUnitChanged=false;
+  Timer? draftTimer;
+  bool draftLoaded=false;
   bool busy=false;
   @override void initState(){
     super.initState();
@@ -1777,7 +2159,73 @@ class _ListingEditorScreenState extends State<ListingEditorScreen>{
     price=TextEditingController(text:(d['price_amount']??'').toString());
     phone=TextEditingController(text:(d['contact_phone']??'').toString());
     business=TextEditingController(text:(d['business_name']??'').toString());
+    originalPriceUnit=(d['price_unit']??'').toString();
+    priceUnit=originalPriceUnit!=null&&originalPriceUnit!.isNotEmpty
+        ? originalPriceUnit! : 'teklif';
+    draftLoaded=widget.existing!=null;
+    if(widget.existing==null) unawaited(_restoreDraft());
     unawaited(loadLocations());
+  }
+  String? get _draftOwner => MemberAuth.user.value?.id;
+  String _draftKey(String owner, String purpose) => 'yv_listing_${purpose}_${crypto.sha256.convert(utf8.encode(owner)).toString()}';
+  Future<void> _restoreDraft() async {
+    final owner=_draftOwner;
+    if(owner!=null&&owner.isNotEmpty){
+      try{
+        final prefs=await SharedPreferences.getInstance();
+        final raw=prefs.getString(_draftKey(owner,'draft'));
+        if(raw!=null){
+          final decoded=jsonDecode(raw);
+          if(decoded is Map){
+            if(mounted){
+              title.text='${decoded['title']??''}';
+              description.text='${decoded['description']??''}';
+              city.text='${decoded['city']??''}';
+              district.text='${decoded['district']??''}';
+              address.text='${decoded['address']??''}';
+              price.text='${decoded['price']??''}';
+              business.text='${decoded['business']??''}';
+              final savedCategory='${decoded['category']??''}';
+              if(categories.containsKey(savedCategory))category=savedCategory;
+              final savedUnit='${decoded['priceUnit']??''}';
+              if(priceUnits.containsKey(savedUnit))priceUnit=savedUnit;
+            }
+          }
+        }
+        final savedPhone=await MemberAuth._storage.read(key:_draftKey(owner,'phone'));
+        if(savedPhone!=null&&mounted)phone.text=savedPhone;
+      }catch(_){}
+    }
+    if(mounted)setState(()=>draftLoaded=true);
+  }
+  void _scheduleDraftSave(){
+    if(widget.existing!=null||!draftLoaded)return;
+    draftTimer?.cancel();
+    draftTimer=Timer(const Duration(milliseconds:450),()=>unawaited(_saveDraft()));
+  }
+  Future<void> _saveDraft() async {
+    final owner=_draftOwner;
+    if(owner==null||owner.isEmpty)return;
+    final raw=jsonEncode({
+      'title':title.text,'description':description.text,'city':city.text,
+      'district':district.text,'address':address.text,'price':price.text,
+      'business':business.text,'category':category,'priceUnit':priceUnit,
+    });
+    final savedPhone=phone.text;
+    try{
+      final prefs=await SharedPreferences.getInstance();
+      await prefs.setString(_draftKey(owner,'draft'),raw);
+      await MemberAuth._storage.write(key:_draftKey(owner,'phone'),value:savedPhone);
+    }catch(_){}
+  }
+  Future<void> _clearDraft() async {
+    final owner=_draftOwner;
+    if(owner==null||owner.isEmpty)return;
+    try{
+      final prefs=await SharedPreferences.getInstance();
+      await prefs.remove(_draftKey(owner,'draft'));
+      await MemberAuth._storage.delete(key:_draftKey(owner,'phone'));
+    }catch(_){}
   }
   Future<void> loadLocations() async {
     try {
@@ -1791,6 +2239,7 @@ class _ListingEditorScreenState extends State<ListingEditorScreen>{
   List<String> get cityNames => locationIndex?.places.keys.toList() ?? [];
   List<String> get districtNames => locationIndex?.places[city.text]?.keys.toList() ?? [];
   @override void dispose(){
+    if(draftTimer?.isActive==true){draftTimer?.cancel();unawaited(_saveDraft());}
     for(final c in [title,description,city,district,address,price,phone,business]){c.dispose();}
     super.dispose();
   }
@@ -1801,13 +2250,15 @@ class _ListingEditorScreenState extends State<ListingEditorScreen>{
   Future<void> choosePhotos()async{
     try{
       final files=await picker.pickMultiImage(imageQuality:78,maxWidth:1600);
-      photos.clear();
+      if(files.isEmpty)return;
+      final selected=<({Uint8List bytes,String mime})>[];
       for(final f in files.take(3)){
         final bytes=await f.readAsBytes();
         if(bytes.length>1800000){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Bir fotoğraf 1,8 MB sınırını aşıyor. Daha küçük fotoğraf seç.')));continue;}
         final ext=f.name.toLowerCase().split('.').last;
-        photos.add((bytes:bytes,mime:ext=='png'?'image/png':ext=='webp'?'image/webp':'image/jpeg'));
+        selected.add((bytes:bytes,mime:ext=='png'?'image/png':ext=='webp'?'image/webp':'image/jpeg'));
       }
+      if(selected.isNotEmpty){photos..clear()..addAll(selected);}
       if(mounted)setState((){});
     }catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Fotoğraflar açılamadı. Tekrar dene.')));}
   }
@@ -1817,20 +2268,28 @@ class _ListingEditorScreenState extends State<ListingEditorScreen>{
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('En az 10 rakamlı iletişim telefonu gir.')));return;
     }
     final amount=price.text.trim();
-    if(amount.isNotEmpty&&int.tryParse(amount)==null){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Fiyatı tam sayı olarak yaz.')));return;}
+    if(category!='operator'&&amount.isNotEmpty&&int.tryParse(amount)==null){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Fiyatı tam sayı olarak yaz.')));return;}
+    if(category!='operator'&&widget.existing==null&&photos.isEmpty){
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Yeni makine ilanı için en az bir fotoğraf ekle.')));return;
+    }
+    if(priceUnit=='arayiniz'&&amount.isNotEmpty){
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('“Fiyat için arayınız” seçildiğinde fiyat tutarını boş bırak.')));return;
+    }
     setState(()=>busy=true);
     try{
       final listing=<String,dynamic>{
         'category':category,'title':title.text.trim(),'description':description.text.trim(),
         'city':city.text.trim(),'district':district.text.trim(),'address':address.text.trim(),
-        'price_amount':category=='operator'||amount.isEmpty?null:int.parse(amount),
-        'price_unit':category=='operator'?null:amount.isEmpty?'teklif':'iş başı',
         'contact_phone':phone.text.trim(),'business_name':business.text.trim(),
       };
+      listing.addAll(listingPriceFields(category:category,amount:amount,unit:priceUnit,
+        editing:widget.existing!=null,keepExistingUnit:widget.existing!=null&&!priceUnitChanged,
+        existingUnit:originalPriceUnit));
       final payload=photos.map((p)=><String,dynamic>{'mime_type':p.mime,'data':base64Encode(p.bytes)}).toList(growable:false);
       final d=widget.existing;
       final result=d==null?await api.createListing(listing,payload):
         await api.updateListing((d['id']??'').toString(),listing,photos.isEmpty?null:payload);
+      if(d==null)await _clearDraft();
       if(!mounted)return;
       final flagged=result['status']=='flagged';
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(
@@ -1842,33 +2301,41 @@ class _ListingEditorScreenState extends State<ListingEditorScreen>{
   }
   @override Widget build(BuildContext context)=>Scaffold(
     appBar:AppBar(title:Text(widget.existing==null?'Yeni ilan':'İlanı düzenle')),
-    body:Form(key:form,child:ListView(padding:const EdgeInsets.all(18),children:[
+    body:!draftLoaded?const Center(child:CircularProgressIndicator()):Form(key:form,child:ListView(padding:const EdgeInsets.all(18),children:[
       DropdownButtonFormField<String>(initialValue:category,decoration:const InputDecoration(labelText:'Kategori'),
         items:categories.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value))).toList(),
-        onChanged:busy?null:(v){if(v!=null)setState(()=>category=v);}),
+        onChanged:busy?null:(v){if(v!=null)setState(()=>category=v);_scheduleDraftSave();}),
       const SizedBox(height:12),
       TextFormField(controller:title,maxLength:120,decoration:const InputDecoration(labelText:'Başlık'),
-        validator:(v)=>validateText(v,'Başlık',5,120)),
+        validator:(v)=>validateText(v,'Başlık',5,120),onChanged:(_)=>_scheduleDraftSave()),
       TextFormField(controller:description,maxLength:3000,minLines:4,maxLines:8,decoration:const InputDecoration(labelText:'Açıklama'),
-        validator:(v)=>validateText(v,'Açıklama',20,3000)),
+        validator:(v)=>validateText(v,'Açıklama',20,3000),onChanged:(_)=>_scheduleDraftSave()),
       DropdownButtonFormField<String>(
         initialValue:cityNames.contains(city.text)?city.text:null,
         decoration:const InputDecoration(labelText:'İl'),
         items:cityNames.map((v)=>DropdownMenuItem(value:v,child:Text(v))).toList(growable:false),
-        onChanged:busy||cityNames.isEmpty?null:(v){if(v!=null)setState(() { city.text=v; district.clear(); });},
+        onChanged:busy||cityNames.isEmpty?null:(v){if(v!=null)setState(() { city.text=v; district.clear(); });_scheduleDraftSave();},
         validator:(v)=>v==null?'İl seç.':null),
       DropdownButtonFormField<String>(
         initialValue:districtNames.contains(district.text)?district.text:null,
         decoration:InputDecoration(labelText:'İlçe',helperText:city.text.isEmpty?'Önce il seç.':null),
         items:districtNames.map((v)=>DropdownMenuItem(value:v,child:Text(v))).toList(growable:false),
-        onChanged:busy||city.text.isEmpty?null:(v){if(v!=null)setState(()=>district.text=v);},
+        onChanged:busy||city.text.isEmpty?null:(v){if(v!=null)setState(()=>district.text=v);_scheduleDraftSave();},
         validator:(v)=>v==null?'İlçe seç.':null),
-      TextFormField(controller:address,maxLength:300,decoration:const InputDecoration(labelText:'Adres (isteğe bağlı)')),
-      if(category!='operator')TextFormField(controller:price,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Fiyat (isteğe bağlı)')),
-      TextFormField(controller:phone,keyboardType:TextInputType.phone,decoration:const InputDecoration(labelText:'İletişim telefonu')),
-      TextFormField(controller:business,maxLength:120,decoration:const InputDecoration(labelText:'Firma adı (isteğe bağlı)')),
+      TextFormField(controller:address,maxLength:300,decoration:const InputDecoration(labelText:'Adres (isteğe bağlı)'),onChanged:(_)=>_scheduleDraftSave()),
+      if(category!='operator')...
+        [TextFormField(controller:price,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Fiyat (isteğe bağlı)'),
+          onChanged:(_)=>_scheduleDraftSave()),
+         DropdownButtonFormField<String>(key:ValueKey('unit-$priceUnit'),initialValue:priceUnit,
+           decoration:const InputDecoration(labelText:'Fiyat birimi'),
+           items:{...priceUnits,if(!priceUnits.containsKey(priceUnit))priceUnit:'Mevcut birim: $priceUnit'}
+             .entries.map((entry)=>DropdownMenuItem(value:entry.key,child:Text(entry.value))).toList(),
+           onChanged:busy?null:(value){if(value!=null&&value!=priceUnit){setState(()=>priceUnit=value);priceUnitChanged=true;}_scheduleDraftSave();})],
+      TextFormField(controller:phone,keyboardType:TextInputType.phone,decoration:const InputDecoration(labelText:'İletişim telefonu'),onChanged:(_)=>_scheduleDraftSave()),
+      TextFormField(controller:business,maxLength:120,decoration:const InputDecoration(labelText:'Firma adı (isteğe bağlı)'),onChanged:(_)=>_scheduleDraftSave()),
       const SizedBox(height:14),
       OutlinedButton.icon(onPressed:busy?null:choosePhotos,icon:const Icon(Icons.add_a_photo_outlined),label:Text('Fotoğraf ekle ('+photos.length.toString()+'/3)')),
+      if(widget.existing==null)const Padding(padding:EdgeInsets.only(top:6),child:Text('Taslak alanların bu cihazda hesabına özel saklanır. Uygulamayı yeniden açınca fotoğrafları tekrar seçmen gerekir.')),
       if(photos.isNotEmpty)SizedBox(height:110,child:ListView.separated(scrollDirection:Axis.horizontal,itemCount:photos.length,
         separatorBuilder:(_,_)=>const SizedBox(width:8),itemBuilder:(_,i)=>ClipRRect(borderRadius:BorderRadius.circular(10),
           child:Image.memory(photos[i].bytes,width:140,height:100,fit:BoxFit.cover)))),
@@ -1919,6 +2386,34 @@ String formatListingPrice(num value) {
   return '₺$formatted';
 }
 
+String listingPriceUnitLabel(String? value) => switch ((value ?? '').trim().toLowerCase()) {
+  'günlük' || 'gunluk' => 'Günlük',
+  'saatlik' => 'Saatlik',
+  'sefer' || 'sefer başı' || 'sefer basi' || 'iş başı' || 'is başı' || 'is_basi' => 'İş başı',
+  'aylık' || 'aylik' => 'Aylık',
+  'teklif' => 'Teklif alınır',
+  'arayiniz' => 'Fiyat için arayınız',
+  '' => '',
+  _ => value!.trim(),
+};
+
+String listingPriceText(num? amount, String? unit) {
+  final label = listingPriceUnitLabel(unit);
+  if (amount != null && amount > 0) return '${formatListingPrice(amount)}${label.isEmpty ? '' : ' / $label'}';
+  if (label == 'Teklif alınır' || label == 'Fiyat için arayınız') return label;
+  return 'Ücret için iletişime geç';
+}
+
+Map<String, dynamic> listingPriceFields({required String category,
+  required String amount, required String unit, bool editing = false,
+  bool keepExistingUnit = false, String? existingUnit}) {
+  if (category == 'operator') return {'price_amount': null, 'price_unit': null};
+  return {
+    'price_amount': amount.trim().isEmpty ? null : int.parse(amount.trim()),
+    'price_unit': editing && keepExistingUnit ? existingUnit : unit,
+  };
+}
+
 String? listingPhotoUrl(YukListing item) {
   final photo = item.photoUrl;
   if (photo == null || photo.isEmpty) return null;
@@ -1929,10 +2424,11 @@ String? listingPhotoUrl(YukListing item) {
 }
 
 class ListingCard extends StatelessWidget {
-  const ListingCard({super.key, required this.item, this.onFavoriteChanged, this.onViewed});
+  const ListingCard({super.key, required this.item, this.onFavoriteChanged, this.onViewed, this.client});
   final YukListing item;
   final VoidCallback? onFavoriteChanged;
   final VoidCallback? onViewed;
+  final YukApi? client;
 
   Future<void> contact(BuildContext context, Uri uri) async {
     try {
@@ -1954,7 +2450,7 @@ class ListingCard extends StatelessWidget {
       child: InkWell(
         onTap: () async {
           await Navigator.of(context).push<void>(MaterialPageRoute<void>(
-            builder: (_) => ListingDetail(itemId: item.id),
+            builder: (_) => ListingDetail(itemId: item.id, client: client),
           ));
           onViewed?.call();
         },
@@ -1992,18 +2488,11 @@ class ListingCard extends StatelessWidget {
                   Text('${item.distanceKm!.toStringAsFixed(1)} km',
                     style: TextStyle(color: colors.onSurfaceVariant)),
               ]),
-              if (item.priceAmount != null && item.priceAmount! > 0) ...[
+              if ((item.priceAmount != null && item.priceAmount! > 0) || (item.priceUnit?.isNotEmpty == true)) ...[
                 const SizedBox(height: 9),
-                Row(children: [
-                  Text(formatListingPrice(item.priceAmount!),
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w900, color: colors.primary)),
-                  if (item.priceUnit != null) ...[
-                    const SizedBox(width: 5),
-                    Text(item.priceUnit!, style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant)),
-                  ],
-                ]),
+                Text(listingPriceText(item.priceAmount, item.priceUnit),
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w900, color: colors.primary)),
               ],
               if (item.businessName != null && item.businessName!.isNotEmpty) ...[
                 const SizedBox(height: 8),
@@ -2151,19 +2640,11 @@ class _ListingDetailState extends State<ListingDetail> {
                 if (item.viewCount > 0) _DetailPill(icon: Icons.visibility_outlined,
                   label: '${item.viewCount} görüntülenme'),
               ]),
-              if (item.priceAmount != null && item.priceAmount! > 0) ...[
+              if ((item.priceAmount != null && item.priceAmount! > 0) || (item.priceUnit?.isNotEmpty == true)) ...[
                 const SizedBox(height: 14),
-                Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                  Text(formatListingPrice(item.priceAmount!),
-                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      color: colors.primary, fontWeight: FontWeight.w900)),
-                  if (item.priceUnit != null) ...[
-                    const SizedBox(width: 7),
-                    Padding(padding: const EdgeInsets.only(bottom: 4),
-                      child: Text(item.priceUnit!, style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: colors.onSurfaceVariant))),
-                  ],
-                ]),
+                Text(listingPriceText(item.priceAmount, item.priceUnit),
+                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                    color: colors.primary, fontWeight: FontWeight.w900)),
               ],
               const SizedBox(height: 21),
               Text('İlan açıklaması', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),

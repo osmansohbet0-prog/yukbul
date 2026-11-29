@@ -91,16 +91,32 @@ void main() {
     expect(find.text('Hizmet tow'),findsNothing);
   });
 
-  test('phone lookup reads only the public call action of the matching listing', () async {
+  test('contact redirects are requested only after a chosen action and never scrape a listing page', () async {
     final item=YukListing.fromJson(row('konya_01','Selçuklu','tow'));
+    var requests=0;
     final api=YukApi(client:MockClient((r) async {
-      expect(r.url.host,'yukvinc.com.tr');
-      if (r.url.path=='/ilan/konya_01/') return http.Response('',301,headers:{'location':'/ilan/konya_01/test/'});
-      return http.Response('<link rel="canonical" href="https://yukvinc.com.tr/ilan/konya_01/test/">'
-        '<a href="tel:03120000000">Merkez</a><a data-metric="phone" href="tel:05550000001">Ara</a>',200);
+      requests++;
+      expect(r.url.path,'/api/listing-contact/konya_01/call');
+      expect(r.followRedirects,isFalse);
+      return http.Response('',302,headers:{'location':'tel:+905550000001'});
     }));
-    expect(await publicServiceNumber(api,item),'905550000001');
+    expect(requests,0);
+    final destination=await listingContactDestination(api,item,ListingContactAction.call);
+    expect(destination.toString(),'tel:+905550000001');
+    expect(requests,1);
     final unrelated=YukApi(client:MockClient((r) async => http.Response('',302,headers:{'location':'https://example.org/'})));
-    await expectLater(publicServiceNumber(unrelated,item), throwsStateError);
+    await expectLater(listingContactDestination(unrelated,item,ListingContactAction.call), throwsFormatException);
+  });
+
+  test('WhatsApp tap follows the WhatsApp redirect and rejects unrelated hosts', () async {
+    final item=YukListing.fromJson(row('konya_02','Meram','tow'));
+    final api=YukApi(client:MockClient((request) async {
+      expect(request.url.path,'/api/listing-contact/konya_02/whatsapp');
+      return http.Response('',302,headers:{'location':'https://wa.me/905550000002'});
+    }));
+    expect((await listingContactDestination(api,item,ListingContactAction.whatsapp)).host,'wa.me');
+    final malicious=YukApi(client:MockClient((_) async => http.Response('',302,
+      headers:{'location':'https://example.org/chat'})));
+    await expectLater(listingContactDestination(malicious,item,ListingContactAction.whatsapp),throwsFormatException);
   });
 }

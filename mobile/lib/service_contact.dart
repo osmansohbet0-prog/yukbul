@@ -1,97 +1,71 @@
 part of 'main.dart';
 
-String _serviceNumber(String value) {
-  if (!RegExp(r'^[+0-9 ()-]+$').hasMatch(value)) return '';
-  final digits = value.replaceAll(RegExp(r'\D'), '');
-  return switch (digits.length) {
-    10 => '90$digits',
-    11 when digits.startsWith('0') => '90${digits.substring(1)}',
-    12 when digits.startsWith('90') => digits,
-    _ => '',
-  };
+enum ListingContactAction { call, whatsapp }
+
+Uri _validatedContactDestination(Uri uri, ListingContactAction action) {
+  if (action == ListingContactAction.call && uri.scheme == 'tel' && uri.host.isEmpty &&
+      uri.userInfo.isEmpty && uri.query.isEmpty && uri.fragment.isEmpty &&
+      RegExp(r'^\+?[0-9]{10,15}$').hasMatch(uri.path)) return uri;
+  if (action == ListingContactAction.whatsapp && uri.scheme == 'https' &&
+      uri.userInfo.isEmpty && const {'wa.me', 'api.whatsapp.com'}.contains(uri.host.toLowerCase())) return uri;
+  throw const FormatException('İlan iletişim adresi geçersiz.');
 }
 
-bool _listingPage(Uri uri, String id) {
-  final segments = uri.pathSegments.where((part) => part.isNotEmpty).toList();
-  return uri.origin == baseUrl && uri.userInfo.isEmpty &&
-      (segments.length == 2 || segments.length == 3) && segments.first == 'ilan' && segments[1] == id;
-}
-
-Future<String> publicServiceNumber(YukApi source, YukListing item) async {
-  final available = _serviceNumber(item.phone);
-  if (available.isNotEmpty) return available;
-  // The live JSON feed omits phone numbers. Read only the listing's public call button on demand.
-  var page = Uri.parse('$baseUrl/ilan/${Uri.encodeComponent(item.id)}/');
-  for (var attempt = 0; attempt < 3; attempt++) {
-    final request = http.Request('GET', page)..followRedirects = false;
-    request.headers['Accept'] = 'text/html';
-    final reply = await source.client.send(request).timeout(const Duration(seconds: 8));
-    if ([301,302,303,307,308].contains(reply.statusCode)) {
-      final location = reply.headers['location'];
-      await reply.stream.listen((_) {}).cancel();
-      if (location == null) break;
-      final next = page.resolve(location);
-      if (!next.isScheme('https') || !_listingPage(next, item.id)) break;
-      page = next;
-      continue;
-    }
-    if (reply.statusCode != 200) {
-      await reply.stream.listen((_) {}).cancel();
-      if (reply.statusCode == 404) throw ListingUnavailable();
-      break;
-    }
-    final bytes = BytesBuilder(copy: false);
-    await for (final chunk in reply.stream.timeout(const Duration(seconds: 8))) {
-      if (bytes.length + chunk.length > 1024 * 1024) throw const FormatException('İlan sayfası çok büyük.');
-      bytes.add(chunk);
-    }
-    final document = html.parse(utf8.decode(bytes.takeBytes()));
-    final canonical = document.querySelector('link[rel="canonical"]')?.attributes['href'];
-    if (canonical == null || !_listingPage(page.resolve(canonical), item.id)) break;
-    final link = document.querySelector('a[data-metric="phone"][href^="tel:"]');
-    if (link == null) return '';
-    return _serviceNumber(link.attributes['href']!.substring(4));
+Future<Uri> listingContactDestination(
+    YukApi source, YukListing item, ListingContactAction action) async {
+  final name = action == ListingContactAction.call ? 'call' : 'whatsapp';
+  final uri = Uri.parse('$baseUrl/api/listing-contact/${Uri.encodeComponent(item.id)}/$name');
+  final request = http.Request('GET', uri)..followRedirects = false;
+  request.headers['Accept'] = 'text/plain';
+  final response = await source.client.send(request).timeout(const Duration(seconds: 12));
+  await response.stream.listen((_) {}).cancel();
+  if (response.statusCode == 404) throw ListingUnavailable();
+  final location = response.headers['location'];
+  if (![301, 302, 303, 307, 308].contains(response.statusCode) || location == null) {
+    throw StateError('İletişim bağlantısı alınamadı.');
   }
-  throw StateError('İletişim bilgisi alınamadı.');
+  return _validatedContactDestination(uri.resolve(location), action);
+}
+
+Future<void> _openListingContact(BuildContext context, YukListing item, YukApi source,
+    ListingContactAction action) async {
+  try {
+    final destination = await listingContactDestination(source, item, action);
+    if (!await launchUrl(destination, mode: LaunchMode.externalApplication) && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+        action == ListingContactAction.call
+          ? 'Arama ekranı açılamadı.'
+          : 'WhatsApp açılamadı. İlan sahibine telefonla ulaşmayı dene.')));
+    }
+  } catch (error) {
+    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+      error is ListingUnavailable ? 'Bu ilan artık yayında değil.' : 'İletişim bağlantısı açılamadı. Tekrar dene.')));
+  }
 }
 
 Future<void> showServiceContact(BuildContext context, YukListing item, YukApi source) async {
-  var future = publicServiceNumber(source, item);
   await showModalBottomSheet<void>(context: context, isScrollControlled: true, useSafeArea: true,
-    builder: (_) => StatefulBuilder(builder: (sheet, change) => SingleChildScrollView(
+    builder: (sheet) => Padding(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text(item.title, style: Theme.of(sheet).textTheme.titleLarge),
+        const SizedBox(height: 5),
         Text([item.city, item.district].where((v) => v.isNotEmpty).join(' / ')),
-        if (item.category == 'tow' || item.category == 'mobile_tire')
-          TextButton.icon(icon: const Icon(Icons.location_on_outlined), label: const Text('Konumumu göster'),
+        if (item.category == 'tow' || item.category == 'mobile_tire') ...[
+          const SizedBox(height: 8),
+          OutlinedButton.icon(icon: const Icon(Icons.location_on_outlined), label: const Text('Konumumu göster'),
             onPressed: () => showRoadsidePosition(sheet)),
-        const SizedBox(height: 16),
-        FutureBuilder<String>(future: future, builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) return const LinearProgressIndicator();
-          if (snapshot.hasError) return Column(children: [
-            Text(snapshot.error is ListingUnavailable ? 'Bu ilan artık yayında değil.' : 'İletişim bilgisi alınamadı.'),
-            TextButton(onPressed: () => change(() { future = publicServiceNumber(source, item); }), child: const Text('Tekrar dene')),
-          ]);
-          final number = snapshot.data ?? '';
-          if (number.isEmpty) return const Text('İlan sahibi telefon numarası paylaşmamış.');
-          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            SelectableText('+$number', style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 10),
-            Wrap(spacing: 8, runSpacing: 6, children: [
-              FilledButton.icon(icon: const Icon(Icons.call_outlined), label: const Text('Telefonla ara'),
-                onPressed: () => ListingCard(item: item).contact(context, Uri(scheme: 'tel', path: '+$number'))),
-              OutlinedButton.icon(icon: const Icon(Icons.copy), label: const Text('Numarayı kopyala'),
-                onPressed: () async {
-                  await Clipboard.setData(ClipboardData(text: '+$number'));
-                  if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Numara kopyalandı.')));
-                }),
-              TextButton(onPressed: () => ListingCard(item: item).contact(context,
-                Uri(scheme: 'whatsapp', host: 'send', queryParameters: {'phone': number})), child: const Text('WhatsApp')),
-            ]),
-          ]);
-        }),
+        ],
+        const SizedBox(height: 14),
+        FilledButton.icon(
+          icon: const Icon(Icons.call_outlined), label: const Text('Ara'),
+          onPressed: () => unawaited(_openListingContact(sheet, item, source, ListingContactAction.call))),
+        OutlinedButton.icon(
+          icon: const Icon(Icons.chat_outlined), label: const Text('WhatsApp'),
+          onPressed: () => unawaited(_openListingContact(sheet, item, source, ListingContactAction.whatsapp))),
+        const SizedBox(height: 4),
+        Text('Numara ekranda gösterilmez. İletişim seçimin açıldığında ilgili uygulama açılır.',
+          style: Theme.of(sheet).textTheme.bodySmall),
       ]),
-    )));
+    ));
 }
