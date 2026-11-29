@@ -48,20 +48,26 @@ void main() {
     final theme = ThemeData(useMaterial3: true, colorSchemeSeed: const Color(0xFF0D6D5C));
     final captureKey = GlobalKey();
     Future<void> saveCurrent(String filename) async {
-      final boundary = tester.renderObject(find.byKey(captureKey)) as RenderRepaintBoundary;
-      final image = await boundary.toImage(pixelRatio: 2);
-      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-      expect(bytes, isNotNull);
-      await File('${directory.path}/$filename').writeAsBytes(
-        bytes!.buffer.asUint8List().toList(growable: false));
-      image.dispose();
+      await tester.runAsync(() async {
+        final boundary = tester.renderObject(find.byKey(captureKey)) as RenderRepaintBoundary;
+        final image = await boundary.toImage(pixelRatio: 2);
+        try {
+          final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+          expect(bytes, isNotNull);
+          await File('${directory.path}/$filename').writeAsBytes(
+            bytes!.buffer.asUint8List().toList(growable: false));
+        } finally {
+          image.dispose();
+        }
+      });
     }
     Future<void> capture(String filename, Widget screen, {String title = ''}) async {
       await tester.pumpWidget(RepaintBoundary(key: captureKey, child: MaterialApp(
         debugShowCheckedModeBanner: false, theme: theme,
         home: Scaffold(appBar: title.isEmpty ? null : AppBar(title: Text(title)), body: screen),
       )));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump();
       await saveCurrent(filename);
     }
 
@@ -71,7 +77,8 @@ void main() {
     await tester.ensureVisible(searchField);
     await tester.enterText(searchField, 'Kahramankazan’da 35 tonluk vinç');
     await tester.testTextInput.receiveAction(TextInputAction.search);
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
     expect(find.text('Aradığın işi doğrula'), findsOneWidget);
     await saveCurrent('02-isi-tarif-onay.png');
 
