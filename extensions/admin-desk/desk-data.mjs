@@ -1,7 +1,9 @@
 export const kinds = ['payment','listing','support','report','job','radar'];
 const queue = `WITH queue(kind,id,title,detail,related,created,priority) AS (
- SELECT 'payment',r.id,l.title,'Bekleyen havale',l.id,r.submitted_at,1 FROM v222_renewals r JOIN listings l ON l.id=r.listing_id WHERE r.status='pending'
- UNION ALL SELECT 'listing',id,title,coalesce(city,'') || ' / ' || coalesce(district,''),id,created_at,3 FROM listings WHERE status='pending'
+ SELECT * FROM (
+   SELECT 'payment',r.id,l.title,'Bekleyen havale',l.id,r.submitted_at,1 FROM v222_renewals r JOIN listings l ON l.id=r.listing_id WHERE r.status='pending'
+   UNION ALL SELECT 'listing',id,title,coalesce(city,'') || ' / ' || coalesce(district,''),id,created_at,3 FROM listings WHERE status='pending'
+ )
  UNION ALL SELECT 'support',id,summary_redacted,CASE status WHEN 'reviewed' THEN 'İncelemede' ELSE 'Yeni destek talebi' END,id,created_at,2 FROM support_tickets WHERE status IN ('open','reviewed')
  UNION ALL SELECT 'report',r.id,coalesce(l.title,'İlan şikâyeti'),r.reason,r.listing_id,r.created_at,2 FROM listing_reports r LEFT JOIN listings l ON l.id=r.listing_id WHERE r.status='open'
  UNION ALL SELECT 'job',id,title,coalesce(city,'') || ' / ' || coalesce(district,''),id,created_at,3 FROM job_requests WHERE status='pending'

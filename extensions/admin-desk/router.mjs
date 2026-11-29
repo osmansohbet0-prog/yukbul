@@ -21,7 +21,8 @@ export function previewClient(original){
   }\n`;
   return (original.slice(0,a)+'  const admin = false;\n'+original.slice(b,api)+reader+original.slice(end))
     .replace('/assets/v222-renewals.css?v=3',root+'/uye.css')
-    .replace("submit.type = 'button';","submit.type = 'button'; submit.disabled=true; submit.title='Önizleme';");
+    .replace("submit.type = 'button';","submit.type = 'button'; submit.disabled=true; submit.setAttribute('disabled',''); submit.setAttribute('aria-disabled','true'); submit.title='Önizleme';")
+    .replace('list.append(items);',"items.inert=true; list.append(items);");
 }
 export function withDesk(base,deps){
   const frameClient=previewClient(deps.member.client);
