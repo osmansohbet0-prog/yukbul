@@ -1,4 +1,5 @@
 import {json,fail,readJson,isAllowedOrigin,currentAdmin} from '../_lib/core.js';
+import {contactNumber} from '../_lib/contact-number.js';
 import {currentMember} from '../_lib/member.js';
 import {PUBLIC_FILTER} from '../_lib/directory.js';
 export async function onRequestPost({request,env}){
@@ -10,7 +11,7 @@ export async function onRequestPost({request,env}){
  const item=await env.DB.prepare("SELECT id,user_id,contact_phone FROM listings WHERE id=? AND status='approved' AND "+PUBLIC_FILTER('listings')+" AND (category='operator' OR user_id IN (SELECT id FROM users WHERE role='admin') OR trial_expires_at>unixepoch() OR paid_until>unixepoch())").bind(id).first();if(!item)return fail('İlan bulunamadı.',404);
  const [admin,member]=await Promise.all([currentAdmin(request,env),currentMember(request,env)]);
  if(admin||(member&&member.id===item.user_id))return json({ok:true,measured:false});
- if(kind!=='view'&&!item.contact_phone)return json({ok:true,measured:false});
+ if(kind!=='view'&&!contactNumber(item.contact_phone))return json({ok:true,measured:false});
  const ip=request.headers.get('cf-connecting-ip');if(!ip)return json({ok:true,measured:false});
  const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(env.METRICS_HASH_KEY),{name:'HMAC',hash:'SHA-256'},false,['sign']);const hash=await crypto.subtle.sign('HMAC',key,new TextEncoder().encode(new Date().toISOString().slice(0,10)+'|'+ip+'|'+ua.slice(0,250)));const visitor=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
  await env.DB.batch([
