@@ -6,8 +6,11 @@ test('normalizes Turkish national and international formats',()=>{
     assert.deepEqual(contactNumber(raw),{tel:'+905321234567',whatsapp:'905321234567'});
   }
 });
+test('normalizes Turkish non-geographic numbers',()=>{
+  assert.deepEqual(contactNumber('0850 123 45 67'),{tel:'+908501234567',whatsapp:'908501234567'});
+});
 test('rejects malformed or empty numbers',()=>{
-  for(const raw of ['',null,'12345','+90 123','abc','0532 123 45'])assert.equal(contactNumber(raw),null);
+  for(const raw of ['',null,'12345','12345678','+90 123','abc','0532 123 45'])assert.equal(contactNumber(raw),null);
 });
 test('preserves explicitly international numbers',()=>{
   assert.deepEqual(contactNumber('+49 151 12345678'),{tel:'+4915112345678',whatsapp:'4915112345678'});
