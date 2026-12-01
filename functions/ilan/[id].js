@@ -1,3 +1,4 @@
+import {contactNumber} from '../_lib/contact-number.js';
 import {iconTags,categoryPaths,categoryNames} from '../_lib/discovery.js';
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
   '&': '&amp;',
@@ -99,6 +100,7 @@ export async function onRequestGet({ params, env }) {
 
     const categoryPath = categoryPaths[item.category];
     const related = '<nav aria-label="İlgili ilanlar">' + (item.city ? '<a href="'+esc(cityUrl)+'">'+esc(item.city)+' ilanları</a> · ' : '') + (categoryPath ? '<a href="/kategori/'+categoryPath+'/">'+esc(categoryNames[item.category])+'</a>' : '') + '</nav>';
+    const contact=contactNumber(item.contact_phone);
     const html = '<!doctype html><html lang="tr"><head>' +
       iconTags + '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
       '<meta name="robots" content="index,follow,max-image-preview:large">' +
@@ -113,10 +115,10 @@ export async function onRequestGet({ params, env }) {
       '<main class="wrap section narrow"><p class="eyebrow">' + esc(type) + ' · ' + esc(area) + '</p>' +
       related + '<h1>' + esc(item.title) + '</h1><p class="lead">' + esc(item.description || '') + '</p>' +
       (item.public_source&&item.public_source!=='owner'?'<p class="directory-notice">Firma bilgileri kamuya açık kaynaklardan derlenmiştir. Düzeltme veya kaldırma için iletişime geçin. <a href="/iletisim/">İletişim</a></p>':'')+'<p><strong>' + esc(price) + '</strong></p>' + photoHtml +
-      (item.contact_phone && /^[+0-9 ()-]{7,20}$/.test(item.contact_phone)
-        ? '<p><a class="button" data-metric="phone" href="tel:' + esc(item.contact_phone.replace(/[^+0-9]/g, '')) + '">İlan sahibini ara</a></p>'
+      (contact
+        ? '<p><a class="button" data-metric="phone" href="tel:' + esc(contact.tel) + '">İlan sahibini ara</a></p>'
         : '<p>Bu ilanda telefon paylaşılmamış.</p>') +
-      (item.contact_phone?'<p><a class="button secondary" data-metric="whatsapp" rel="noopener" href="https://wa.me/'+esc(item.contact_phone.replace(/\D/g,'').replace(/^0/,'90'))+'">WhatsApp ile iletişime geç</a></p>':'')+'<p>İlanın güncelliğini ve uygunluğunu ilan sahibiyle doğrulayın.</p>' +
+      (contact?'<p><a class="button secondary" data-metric="whatsapp" rel="noopener" href="https://wa.me/'+esc(contact.whatsapp)+'">WhatsApp ile iletişime geç</a></p>':'')+'<p>İlanın güncelliğini ve uygunluğunu ilan sahibiyle doğrulayın.</p>' +
       '<p><a class="button secondary" href="/">Tüm ilanlara dön</a></p>' +
       '<details><summary>Şikayet et</summary><form id="report-form">' +
       '<label>Şikayet sebebi<textarea name="reason" minlength="5" maxlength="300" required></textarea></label>' +
