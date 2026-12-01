@@ -5,10 +5,11 @@ export function contactNumber(value) {
   let digits=raw.replace(/\D/g,'');
   if(raw.startsWith('00'))digits=digits.slice(2);
   else if(!raw.startsWith('+')){
-    if(/^0[2-5][0-9]{9}$/.test(digits))digits='90'+digits.slice(1);
-    else if(/^[2-5][0-9]{9}$/.test(digits))digits='90'+digits;
+    if(/^0[2-589][0-9]{9}$/.test(digits))digits='90'+digits.slice(1);
+    else if(/^[2-589][0-9]{9}$/.test(digits))digits='90'+digits;
+    else if(!/^90[2-589][0-9]{9}$/.test(digits))return null;
   }
   if(!/^[1-9][0-9]{7,14}$/.test(digits))return null;
-  if(digits.startsWith('90')&&!/^90[2-5][0-9]{9}$/.test(digits))return null;
+  if(digits.startsWith('90')&&!/^90[2-589][0-9]{9}$/.test(digits))return null;
   return {tel:'+'+digits,whatsapp:digits};
 }
