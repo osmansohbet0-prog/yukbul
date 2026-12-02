@@ -19,9 +19,9 @@ export async function findDuplicateSignals(db,listingId,item){const cutoff=Math.
 export function moderation(x){const text=normalizeText(x.title+' '+x.description), flags=[];if(/https?:\/\/|www\.|t\.me\/|wa\.me\//i.test(text))flags.push('Dış bağlantı');if(/(kapora gönder|ön ödeme|yatırım fırsatı|garantili kazanç|kripto|bahis)/i.test(text))flags.push('Yasaklı/şüpheli ifade');if(/(?:\+?90\s?)?(?:\(?0?5\d{2}\)?[\s-]?)\d{3}[\s-]?\d{2}[\s-]?\d{2}/.test(text))flags.push('Açıklamada telefon');if(x.category!=='operator'&&x.price_amount!=null&&Number(x.price_amount)>0&&Number(x.price_amount)<500)flags.push('Olağandışı düşük fiyat');return flags}
 function decodeImage(x){if(!x||typeof x.data!=='string'||!['image/jpeg','image/png','image/webp'].includes(x.mime_type))throw new Error('Yalnızca JPEG, PNG veya WebP görsel kabul edilir.');const s=x.data.replace(/^data:[^,]+,/,'');if(!/^[A-Za-z0-9+/]*={0,2}$/.test(s))throw new Error('Görsel verisi bozuk.');const raw=atob(s),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));if(!bytes.length||bytes.length>1_800_000)throw new Error('İlan fotoğrafı sıkıştırılmış olarak en fazla 1,8 MB olabilir.');const jpeg=bytes[0]===0xff&&bytes[1]===0xd8&&bytes.at(-2)===0xff&&bytes.at(-1)===0xd9,png=[137,80,78,71,13,10,26,10].every((b,i)=>bytes[i]===b),webp=String.fromCharCode(...bytes.slice(0,4))==='RIFF'&&String.fromCharCode(...bytes.slice(8,12))==='WEBP';if(!({ 'image/jpeg':jpeg,'image/png':png,'image/webp':webp})[x.mime_type])throw new Error('Dosya türü doğrulanamadı.');return bytes}
 function thumbnailBytes(x){if(!x.thumbnail)return null;const bytes=decodeImage(x.thumbnail);if(bytes.byteLength>135000)throw new Error('Küçük fotoğraf en fazla 135 KB olabilir.');return bytes}
-export function validatePhotoPayloads(photos){if(!Array.isArray(photos)||photos.length>3)throw new Error('Tek ilan için en fazla 3 fotoğraf ekleyebilirsin.');for(const item of photos){decodeImage(item);thumbnailBytes(item);if(item.visual_hash!=null&&!/^[a-f0-9]{16}$/i.test(String(item.visual_hash)))throw new Error('Fotoğraf benzerlik verisi geçersiz.')}return true}
-export async function savePhotos(db,listingId,photos){if(!Array.isArray(photos)||photos.length>3)throw new Error('Tek ilan için en fazla 3 fotoğraf ekleyebilirsin.');for(const [i,x]of photos.entries()){const bytes=decodeImage(x);await db.prepare('INSERT INTO listing_photos(id,listing_id,object_key,sort_order,mime_type,byte_size,image_blob,visual_hash,thumbnail_blob,thumbnail_mime) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(randomId(16),listingId,randomId(20),i,x.mime_type,bytes.byteLength,bytes,/^[a-f0-9]{16}$/i.test(String(x.visual_hash||''))?String(x.visual_hash).toLowerCase():null,thumbnailBytes(x),x.thumbnail?.mime_type||null).run()}}
-export async function replacePhotos(db,listingId,photos){if(!Array.isArray(photos)||photos.length>3)throw new Error('Tek ilan için en fazla 3 fotoğraf ekleyebilirsin.');const statements=[db.prepare('DELETE FROM listing_photos WHERE listing_id=?').bind(listingId)];for(const [i,x]of photos.entries()){const bytes=decodeImage(x);statements.push(db.prepare('INSERT INTO listing_photos(id,listing_id,object_key,sort_order,mime_type,byte_size,image_blob,visual_hash,thumbnail_blob,thumbnail_mime) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(randomId(16),listingId,randomId(20),i,x.mime_type,bytes.byteLength,bytes,/^[a-f0-9]{16}$/i.test(String(x.visual_hash||''))?String(x.visual_hash).toLowerCase():null,thumbnailBytes(x),x.thumbnail?.mime_type||null))}await db.batch(statements)}
+export function validatePhotoPayloads(photos){if(!Array.isArray(photos)||photos.length>6)throw new Error('Tek ilan için en fazla 6 fotoğraf ekleyebilirsin.');for(const item of photos){decodeImage(item);thumbnailBytes(item);if(item.visual_hash!=null&&!/^[a-f0-9]{16}$/i.test(String(item.visual_hash)))throw new Error('Fotoğraf benzerlik verisi geçersiz.')}return true}
+export async function savePhotos(db,listingId,photos){if(!Array.isArray(photos)||photos.length>6)throw new Error('Tek ilan için en fazla 6 fotoğraf ekleyebilirsin.');for(const [i,x]of photos.entries()){const bytes=decodeImage(x);await db.prepare('INSERT INTO listing_photos(id,listing_id,object_key,sort_order,mime_type,byte_size,image_blob,visual_hash,thumbnail_blob,thumbnail_mime) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(randomId(16),listingId,randomId(20),i,x.mime_type,bytes.byteLength,bytes,/^[a-f0-9]{16}$/i.test(String(x.visual_hash||''))?String(x.visual_hash).toLowerCase():null,thumbnailBytes(x),x.thumbnail?.mime_type||null).run()}}
+export async function replacePhotos(db,listingId,photos){if(!Array.isArray(photos)||photos.length>6)throw new Error('Tek ilan için en fazla 6 fotoğraf ekleyebilirsin.');const statements=[db.prepare('DELETE FROM listing_photos WHERE listing_id=?').bind(listingId)];for(const [i,x]of photos.entries()){const bytes=decodeImage(x);statements.push(db.prepare('INSERT INTO listing_photos(id,listing_id,object_key,sort_order,mime_type,byte_size,image_blob,visual_hash,thumbnail_blob,thumbnail_mime) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(randomId(16),listingId,randomId(20),i,x.mime_type,bytes.byteLength,bytes,/^[a-f0-9]{16}$/i.test(String(x.visual_hash||''))?String(x.visual_hash).toLowerCase():null,thumbnailBytes(x),x.thumbnail?.mime_type||null))}await db.batch(statements)}
 export async function publicItems(db,params={}){
  let sql="SELECT l.id,(SELECT source FROM listing_directory directory_public WHERE directory_public.listing_id=l.id) AS public_source,l.listing_type,COALESCE(l.service_category,l.category_detail,l.category) AS category,l.title,l.description,l.city,l.district,l.price_amount,l.price_unit,l.created_at,l.business_name,l.package_tier,(SELECT id FROM listing_photos p WHERE p.listing_id=l.id ORDER BY sort_order LIMIT 1) photo_id FROM listings l WHERE l.status='approved' AND (COALESCE(l.service_category,l.category_detail,l.category)='operator' OR EXISTS(SELECT 1 FROM users u WHERE u.id=l.user_id AND u.role='admin') OR l.trial_expires_at>unixepoch() OR l.paid_until>unixepoch())",args=[];
  for(const k of ['category','city']){
@@ -101,7 +101,7 @@ export async function aiReview(env,db,userId,item,excludeId=null){
   sql+=' ORDER BY created_at DESC LIMIT 12';
   const {results=[]}=await db.prepare(sql).bind(...args).all();
   let feedback=[];try{const{results:examples=[]}=await db.prepare("SELECT COALESCE(l.service_category,l.category_detail,l.category) AS category,l.title,l.description,json_extract(a.metadata_json,'$.to') AS decision FROM admin_activity a JOIN listings l ON l.id=a.entity_id WHERE a.action='listing.status.update' AND a.entity_type='listing' AND json_extract(a.metadata_json,'$.to') IN ('approved','rejected') ORDER BY a.created_at DESC LIMIT 8").all();feedback=examples}catch{}
-  const {results:photos=[]}=aiConfig.image_review?await db.prepare('SELECT mime_type,image_blob FROM listing_photos WHERE listing_id=? ORDER BY sort_order ASC LIMIT 3').bind(excludeId||'').all():{results:[]};
+  const {results:photos=[]}=aiConfig.image_review?await db.prepare('SELECT mime_type,image_blob FROM listing_photos WHERE listing_id=? ORDER BY sort_order ASC LIMIT 6').bind(excludeId||'').all():{results:[]};
   const imageChecks=await Promise.all(photos.map(async photo=>{
    try{
    if(!['image/jpeg','image/png','image/webp'].includes(photo.mime_type)||!photo.image_blob)throw new Error('InvalidImage');
@@ -142,16 +142,21 @@ export async function aiReview(env,db,userId,item,excludeId=null){
 }
 export async function reviewListingInBackground(env,listingId,userId,item){
  const db=env.DB;
- const lease=await db.prepare("INSERT INTO admin_activity(actor_user_id,action,entity_type,entity_id,metadata_json) SELECT NULL,'ai.listing.review_started','listing',?,'{}' WHERE NOT EXISTS(SELECT 1 FROM admin_activity WHERE entity_id=? AND action='ai.listing.review_started' AND created_at>unixepoch()-90)").bind(listingId,listingId).run();
+ const photoUpdate=Boolean(item._photo_update_only);
+ const reviewAction=photoUpdate?'ai.listing.photo_review_started':'ai.listing.review_started';
+ const recentSeconds=photoUpdate?15:90;
+ const lease=await db.prepare("INSERT INTO admin_activity(actor_user_id,action,entity_type,entity_id,metadata_json) SELECT NULL,?,'listing',?,'{}' WHERE NOT EXISTS(SELECT 1 FROM admin_activity WHERE entity_id=? AND action=? AND created_at>unixepoch()-?)").bind(reviewAction,listingId,listingId,reviewAction,recentSeconds).run();
  if(!lease.meta?.changes)return{reviewed:false,reason:'in_progress',suspicious:false,duplicate:false};
+ const eligibleStatuses=photoUpdate?['pending','flagged','approved']:['pending','flagged'];
+ const eligibleSql=photoUpdate?"status IN ('pending','flagged','approved')":"status IN ('pending','flagged')";
  try{
   const duplicate=await findDuplicateSignals(db,listingId,item);
   if(duplicate){
    const old=await db.prepare("SELECT status,moderation_note,title,city,district FROM listings WHERE id=?").bind(listingId).first();
-   if(old&&['pending','flagged'].includes(old.status)){
+   if(old&&eligibleStatuses.includes(old.status)){
     const note=[old.moderation_note,duplicate.reason].filter(Boolean).join(' · ').slice(0,500);
-    const update=await db.prepare("UPDATE listings SET status='flagged',moderation_note=?,updated_at=unixepoch() WHERE id=? AND status IN ('pending','flagged')").bind(note,listingId).run();
-    if(update.meta?.changes)await db.prepare("INSERT INTO admin_activity(actor_user_id,action,entity_type,entity_id,metadata_json) VALUES(NULL,?,?,?,?)").bind('listing.duplicate_signal_flagged','listing',listingId,JSON.stringify({title:old.title,city:old.city,district:old.district,reason:duplicate.reason,matched_listing_id:duplicate.id})).run();
+    const update=await db.prepare("UPDATE listings SET status='flagged',moderation_note=?,updated_at=unixepoch() WHERE id=? AND "+eligibleSql).bind(note,listingId).run();
+    if(update.meta?.changes)await db.prepare("INSERT INTO admin_activity(actor_user_id,action,entity_type,entity_id,metadata_json) VALUES(NULL,?,?,?,?)").bind('ai.listing.duplicate_signal_flagged','listing',listingId,JSON.stringify({title:old.title,city:old.city,district:old.district,reason:duplicate.reason,matched_listing_id:duplicate.id})).run();
    }
    return{reviewed:false,reason:'duplicate_signal',duplicate:true,suspicious:true,matched_id:duplicate.id};
   }
@@ -169,17 +174,15 @@ export async function reviewListingInBackground(env,listingId,userId,item){
  if(!result.duplicate&&!result.suspicious&&!result.images_failed)return result;
  try{
   const old=await db.prepare("SELECT status,moderation_note,title,city,district FROM listings WHERE id=?").bind(listingId).first();
-  if(!old||!['pending','flagged'].includes(old.status))return result;
+  if(!old||!eligibleStatuses.includes(old.status))return result;
   const action=result.duplicate?'ai.listing.duplicate_flagged':'ai.listing.flagged';
   const reason=[result.images_failed?'Fotoğraf denetimi tamamlanamadı; ilan yayına kapalı, fotoğrafları elle kontrol edin.':result.duplicate?'Yapay zekâ olası tekrar ilan buldu; yönetici kararı bekleniyor.':'Yapay zekâ şüpheli içerik işaretledi; yönetici incelemesi gerekli.',result.reason].filter(Boolean).join(' ');
   const note=[old.moderation_note,reason].filter(Boolean).join(' · ').slice(0,500);
-  const update=await db.prepare("UPDATE listings SET status='flagged',moderation_note=?,updated_at=unixepoch() WHERE id=? AND status IN ('pending','flagged')").bind(note,listingId).run();
+  const update=await db.prepare("UPDATE listings SET status='flagged',moderation_note=?,updated_at=unixepoch() WHERE id=? AND "+eligibleSql).bind(note,listingId).run();
   if(update.meta?.changes){
    await db.prepare("INSERT INTO admin_activity(actor_user_id,action,entity_type,entity_id,metadata_json) VALUES(NULL,?,?,?,?)").bind(action,'listing',listingId,JSON.stringify({title:old.title,city:old.city,district:old.district,reason,images_reviewed:result.images_reviewed||0})).run();
    await notifyListingReview(env,{id:listingId,title:old.title,city:old.city,reason});
   }
  }catch(error){console.error('[listing-review] AI flag update failed',error?.message||error)}
  return result;
-}
-
-
+}\n
