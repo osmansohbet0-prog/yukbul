@@ -53,63 +53,16 @@ async function forwardMetric(request, env, listingId) {
   return env.ORIGINAL.fetch(request);
 }
 
-async function recordMetric(request, env, listingId, kind = "view") {
-  const headers = new Headers(request.headers);
-  headers.set("content-type", "application/json");
-  headers.set("origin", new URL(request.url).origin);
-  headers.delete("content-length");
-  headers.delete("content-encoding");
-  const metricRequest = new Request(new URL("/api/listing-event", request.url), {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ id: listingId, kind })
-  });
-  return forwardMetric(metricRequest, env, listingId);
-}
-
-export default {
-  async fetch(request, env, ctx) {
-    const url = new URL(request.url);
-
-    if (url.pathname === "/api/listing-event" && request.method === "POST") {
-      let event;
-      try {
-        const raw = await request.clone().text();
-        if (raw.length > 2048) return env.ORIGINAL.fetch(request);
-        event = JSON.parse(raw);
-      } catch {
-        return env.ORIGINAL.fetch(request);
-      }
-      const listingId = String(event?.id ?? "");
-      if (!LISTING_ID.test(listingId)) return env.ORIGINAL.fetch(request);
-      return forwardMetric(request, env, listingId);
-    }
-
-    const contact = url.pathname.match(/^\/api\/listing-contact\/([A-Za-z0-9_-]{8,80})\/(call|whatsapp)$/);
-    if (request.method === "GET" && contact) {
-      const response = await env.ORIGINAL.fetch(request);
-      if (response.status === 302 && response.headers.get("location")) {
-        const kind = contact[2] === "call" ? "phone" : "whatsapp";
-        const pending = recordMetric(request, env, contact[1], kind).catch(() => {});
-        if (ctx?.waitUntil) ctx.waitUntil(pending);
-        else await pending;
-      }
-      return response;
-    }
-    const detail = url.pathname.match(/^\/ilan\/([A-Za-z0-9_-]{8,80})(?:\/|$)/);
-    if (request.method === "GET" && detail && !/(?:^|,|\s)(?:prefetch|prerender)(?:$|,|\s)/i.test(
-      (request.headers.get("purpose") || "") + "," + (request.headers.get("sec-purpose") || "")
-    )) {
-      const response = await env.ORIGINAL.fetch(request);
-      const isDocument = !request.headers.get("sec-fetch-dest") || request.headers.get("sec-fetch-dest") === "document";
-      if (response.status === 200 && (response.headers.get("content-type") || "").includes("text/html") && isDocument) {
-        const pending = recordMetric(request, env, detail[1]).catch(() => {});
-        if (ctx?.waitUntil) ctx.waitUntil(pending);
-        else await pending;
-      }
-      return response;
-    }
-
-    return env.ORIGINAL.fetch(request);
-  }
-};
+export default { async fetch(request, env) {
+  const url = new URL(request.url);
+  if (url.pathname !== "/api/listing-event" || request.method !== "POST") return env.ORIGINAL.fetch(request);
+  let event;
+  try {
+    const raw = await request.clone().text();
+    if (raw.length > 2048) return env.ORIGINAL.fetch(request);
+    event = JSON.parse(raw);
+  } catch { return env.ORIGINAL.fetch(request); }
+  const listingId = String(event?.id ?? "");
+  if (!LISTING_ID.test(listingId)) return env.ORIGINAL.fetch(request);
+  return forwardMetric(request, env, listingId);
+}};
