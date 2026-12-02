@@ -88,7 +88,7 @@ Future<void> showServiceContact(BuildContext context, YukListing item, YukApi so
                     const SnackBar(content: Text('Numara kopyalandı.')));
                 }),
               TextButton(onPressed: () => ListingCard(item: item).contact(context,
-                Uri(scheme: 'whatsapp', host: 'send', queryParameters: {'phone': number})), child: const Text('WhatsApp')),
+                Uri.https('wa.me', '/$number')), child: const Text('WhatsApp')),
             ]),
           ]);
         }),

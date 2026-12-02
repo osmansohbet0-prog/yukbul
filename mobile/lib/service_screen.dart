@@ -31,14 +31,24 @@ class _NearbyState extends State<Nearby> {
     setState(() { loading = true; error = null; });
     try {
       final data = await DistrictIndex.load();
+      var hasSavedCity = false;
       try {
         final prefs = await SharedPreferences.getInstance();
         final saved = prefs.getString('service_search_city');
-        if (saved != null && data.places.containsKey(saved)) city = saved;
+        if (saved != null && data.places.containsKey(saved)) {
+          city = saved;
+          hasSavedCity = true;
+        }
       } catch (_) {}
       if (!mounted) return;
       setState(() => index = data);
-      await search();
+      // On the first roadside visit, use the visitor's location instead of
+      // silently searching Konya for people elsewhere in Turkey.
+      if (widget.roadside && !hasSavedCity) {
+        await locate();
+      } else {
+        await search();
+      }
     } catch (_) {
       if (mounted) setState(() { loading = false; error = 'İl ve ilçe listesi yüklenemedi.'; });
     }
