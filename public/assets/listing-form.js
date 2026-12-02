@@ -58,7 +58,7 @@ for(const eventName of ['dragleave','drop'])dropzone.addEventListener(eventName,
 dropzone.addEventListener('drop',e=>{const files=e.dataTransfer?.files;if(!files?.length)return;try{const transfer=new DataTransfer();[...files].slice(0,3).forEach(file=>transfer.items.add(file));photoInput.files=transfer.files;photoInput.dispatchEvent(new Event('change',{bubbles:true}))}catch{note('Fotoğrafları “Dosya seç” düğmesiyle ekle.',true)}});
 photoInput.addEventListener('change',async e=>{try{
  const chosen=[...e.target.files];
- if(chosen.length>3)throw Error('Tek ilan için en fazla 3 fotoğraf seçebilirsin.');
+ if(chosen.length>6)throw Error('Tek ilan için en fazla 6 fotoğraf seçebilirsin.');
  if(!chosen.length){photos=[];$('#photo-preview').innerHTML='';setPhotoProgress(0,'',false);return}
  photos=[];$('#photo-preview').innerHTML='';
  for(let i=0;i<chosen.length;i++){
