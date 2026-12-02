@@ -96,11 +96,11 @@ test('bad city returns a safe field-aware API error before an insert',async()=>{
   assert.equal('stack'in result,false);
 });
 
-test('up to three compressed photos are accepted and a fourth is rejected',()=>{
+test('up to six compressed photos are accepted and a seventh is rejected',()=>{
   const bytes=Buffer.from([0x52,0x49,0x46,0x46,0,0,0,0,0x57,0x45,0x42,0x50]);
   const photo={mime_type:'image/webp',data:bytes.toString('base64')};
-  assert.equal(validatePhotoPayloads([photo,photo,photo]),true);
-  assert.throws(()=>validatePhotoPayloads([photo,photo,photo,photo]),/en fazla 3/);
+  assert.equal(validatePhotoPayloads([photo,photo,photo,photo,photo,photo]),true);
+  assert.throws(()=>validatePhotoPayloads([photo,photo,photo,photo,photo,photo,photo]),/en fazla 6/);
 });
 test('unauthenticated create, edit and delete are denied',async()=>{
   const created=await onRequestPost(context(payload(), 'POST', undefined, false));
