@@ -21,26 +21,16 @@ function suppressed() {
   });
 }
 
-async function isInternal(request, listingId, env) {
+async function isInternal(request, _listingId, env) {
   const adminToken = readCookie(request, ADMIN_COOKIE);
   const memberToken = readCookie(request, MEMBER_COOKIE);
   if (!adminToken && !memberToken) return false;
-
   const now = Math.floor(Date.now() / 1000);
-  const checks = [];
-  if (adminToken) {
-    checks.push(env.DB.prepare("SELECT u.id FROM admin_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1 AND u.role='admin'").bind(await sha256Hex(adminToken), now).first());
-  } else {
-    checks.push(Promise.resolve(null));
-  }
-  if (memberToken) {
-    checks.push(env.DB.prepare("SELECT u.id FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1 AND u.role='member'").bind(await sha256Hex(memberToken), now).first());
-    checks.push(env.DB.prepare("SELECT user_id FROM listings WHERE id=?").bind(listingId).first());
-  } else {
-    checks.push(Promise.resolve(null), Promise.resolve(null));
-  }
-  const [admin, member, listing] = await Promise.all(checks);
-  return Boolean(admin || (member && listing?.user_id != null && String(member.id) === String(listing.user_id)));
+  const [admin, member] = await Promise.all([
+    adminToken ? env.DB.prepare("SELECT u.id FROM admin_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1 AND u.role='admin'").bind(await sha256Hex(adminToken), now).first() : null,
+    memberToken ? env.DB.prepare("SELECT u.id, EXISTS(SELECT 1 FROM listings l WHERE l.user_id=u.id) AS is_advertiser FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1 AND u.role='member'").bind(await sha256Hex(memberToken), now).first() : null
+  ]);
+  return Boolean(admin || (member && member.is_advertiser));
 }
 
 async function forwardMetric(request, env, listingId) {
