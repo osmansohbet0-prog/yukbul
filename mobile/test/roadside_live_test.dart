@@ -76,7 +76,7 @@ void main() {
     Map<String, dynamic> listing(String status, String category) =>
         {'id': 'l1', 'category': category, 'title': 'İlan', 'status': status};
     http.Client respond(List<Map<String, dynamic>> items) => MockClient(
-        (request) async => http.Response(jsonEncode({'items': items}), 200));
+        (request) async => http.Response(jsonEncode({'items': items}), 200, headers: {'content-type': 'application/json; charset=utf-8'}));
 
     expect(await app.canShareOperatorPosition(
         app.YukApi(client: respond([listing('approved', 'tow')]))), isTrue);
@@ -120,7 +120,7 @@ void main() {
   test('sunucu reddi kullanıcıya Türkçe iletilir', () async {
     final client = MockClient((request) async =>
         http.Response(jsonEncode(
-            {'error': 'Çekici veya mobil lastikçi ilanın yayında değil.'}), 400));
+            {'error': 'Çekici veya mobil lastikçi ilanın yayında değil.'}), 400, headers: {'content-type': 'application/json; charset=utf-8'}));
     final sharing = app.RoadsideSharing(app.YukApi(client: client),
         readPoint: () async => (latitude: 39.9, longitude: 32.85));
     expect(await sharing.start(), isFalse);
