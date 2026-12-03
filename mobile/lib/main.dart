@@ -23,6 +23,7 @@ part 'service_search.dart';
 part 'service_screen.dart';
 part 'service_contact.dart';
 part 'roadside_position.dart';
+part 'roadside_live.dart';
 
 const baseUrl = 'https://yukvinc.com.tr';
 const navy = Color(0xFF172D35);
@@ -187,6 +188,7 @@ class MemberAuth {
   }
 
   static Future<void> logout() async {
+    await RoadsideSharing.stopCurrent();
     _authAttempt++;
     final cookie = _cookie;
     try {
@@ -208,6 +210,9 @@ class MemberAuth {
       await _storage.delete(key: key);
     }
   }
+
+  @visibleForTesting
+  static void debugSetCookie(String? value) => _cookie = value;
 }
 
 class YukListing {
@@ -557,7 +562,7 @@ class Shell extends StatefulWidget {
   @override State<Shell> createState() => _ShellState();
 }
 class _ShellState extends State<Shell> {
-  int tab = 0;
+  int tab = 2;
   bool checkingUpdate = false;
   bool get supportsUpdate => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
@@ -667,7 +672,7 @@ class _ShellState extends State<Shell> {
   void updateMessage(String message) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
-  final openedTabs = <int>{0};
+  final openedTabs = <int>{2};
 
   void openTab(int index) => setState(() {
     tab = index;
@@ -713,16 +718,13 @@ class _ShellState extends State<Shell> {
               body: const Nearby(),
             ),
           )),
-          onRoadHelp: () => Navigator.of(context).push<void>(MaterialPageRoute<void>(
-            builder: (_) => Scaffold(
-              appBar: AppBar(title: const Text('Konya yol yardım')),
-              body: const Nearby(roadside: true, initialCity: 'Konya'),
-            ),
-          )),
-          onOpportunities: () => openTab(1),
+          onRoadHelp: () => openTab(2),
+          onOpportunities: () => openTab(3),
         ),
-        if (openedTabs.contains(1)) const OpportunityHub() else const SizedBox.shrink(),
-        if (openedTabs.contains(2)) const Account() else const SizedBox.shrink(),
+        if (openedTabs.contains(1)) const Nearby() else const SizedBox.shrink(),
+        Nearby(roadside: true, onSignIn: () => openTab(4)),
+        if (openedTabs.contains(3)) const OpportunityHub() else const SizedBox.shrink(),
+        if (openedTabs.contains(4)) const Account() else const SizedBox.shrink(),
       ]),
     ))),
     bottomNavigationBar: NavigationBar(
@@ -730,6 +732,8 @@ class _ShellState extends State<Shell> {
       onDestinationSelected: openTab,
       destinations: const [
         NavigationDestination(icon: Icon(Icons.explore_outlined), label: 'Keşfet'),
+        NavigationDestination(icon: Icon(Icons.near_me_outlined), label: 'Yakınımda'),
+        NavigationDestination(icon: Icon(Icons.car_repair_rounded, color: Colors.deepOrange), label: 'Yol yardım'),
         NavigationDestination(icon: Icon(Icons.work_outline_rounded), label: 'Fırsatlar'),
         NavigationDestination(icon: Icon(Icons.person_outline_rounded), label: 'Hesabım'),
       ],

@@ -2,12 +2,13 @@ part of 'main.dart';
 
 class Nearby extends StatefulWidget {
   const Nearby({super.key, this.onBrowse, this.roadside = false, this.client,
-    this.initialCity = '', this.locate = devicePoint});
+    this.initialCity = '', this.locate = devicePoint, this.onSignIn});
   final VoidCallback? onBrowse;
   final bool roadside;
   final YukApi? client;
   final String initialCity;
   final Future<GeoPoint> Function() locate;
+  final VoidCallback? onSignIn;
   @override State<Nearby> createState() => _NearbyState();
 }
 
@@ -22,6 +23,16 @@ class _NearbyState extends State<Nearby> {
   Future<bool> Function()? settings;
   GeoPoint? point;
   ServiceResults? results;
+  List<LiveOperator> live = const [];
+  bool liveLoaded = false;
+  RoadsideSharing? sharing;
+  bool shareChecked = false, shareEligible = false, shareBusy = false;
+
+  @override
+  void dispose() {
+    sharing?.dispose();
+    super.dispose();
+  }
 
   @override void initState() {
     super.initState();
@@ -66,6 +77,7 @@ class _NearbyState extends State<Nearby> {
     final source = ServiceSearch(widget.client ?? api, data);
     final current = point;
     setState(() { loading = true; results = null; error = null; });
+    unawaited(loadLive(token));
     try {
       final next = current == null ? await source.region(city, district, category)
           : await source.nearby(current, radius, category);
@@ -75,6 +87,40 @@ class _NearbyState extends State<Nearby> {
     } finally {
       if (mounted && token == generation) setState(() => loading = false);
     }
+  }
+
+  /// Canlı operatör konumlarını ortak konum API'sinden çeker.
+  /// Hizmet dağıtılmamışsa sessizce boş kalır; arama sonuçları etkilenmez.
+  Future<void> loadLive(int token) async {
+    final current = point;
+    if (!widget.roadside || current == null) return;
+    final operators = await RoadsideLive((widget.client ?? api).client)
+        .operators(current, radius);
+    if (mounted && token == generation) setState(() { live = operators; liveLoaded = true; });
+  }
+
+  Future<GeoPoint?> _silentPoint() async {
+    try { return await widget.locate(); } catch (_) { return null; }
+  }
+
+  Future<void> _startSharing() async {
+    if (shareBusy) return;
+    if (!shareChecked) {
+      setState(() => shareBusy = true);
+      try {
+        shareEligible = await canShareOperatorPosition(widget.client ?? api);
+      } catch (_) {
+        shareEligible = false;
+      } finally {
+        shareChecked = true;
+        if (mounted) setState(() => shareBusy = false);
+      }
+    }
+    if (!shareEligible) return;
+    sharing ??= RoadsideSharing(widget.client ?? api, readPoint: _silentPoint,
+        onChanged: () { if (mounted) setState(() {}); });
+    await sharing!.start();
+    if (mounted) setState(() {});
   }
 
   Future<void> locate() async {
@@ -162,6 +208,9 @@ class _NearbyState extends State<Nearby> {
               onChanged: (d) { if (d != null) manual(city, d); }),
           ],
           const SizedBox(height: 16),
+          if (widget.roadside) ..._liveOperatorsSection(byGps),
+          if (widget.roadside) _operatorShareCard(),
+          const SizedBox(height: 8),
           if (loading || locating) const LinearProgressIndicator(),
           if (error != null) ...[Text(error!), OutlinedButton(onPressed: data == null ? initialize : search, child: const Text('Tekrar dene'))],
           if (result != null && !locating) ...[
@@ -207,5 +256,136 @@ class _NearbyState extends State<Nearby> {
         )));
       },
     ));
+  }
+
+  /// Canlı konum paylaşan operatörler (web sitesi ve uygulama ortak API'si).
+  List<Widget> _liveOperatorsSection(bool byGps) {
+    if (!byGps) return const [SizedBox.shrink()];
+    if (!liveLoaded) return const [SizedBox.shrink()];
+    if (live.isEmpty) {
+      return const [
+        Padding(padding: EdgeInsets.only(bottom: 4),
+          child: Text('Şu anda canlı konum paylaşan operatör yok. Aşağıdaki ilanlara bakabilirsin.',
+            style: TextStyle(fontWeight: FontWeight.w500))),
+        SizedBox(height: 4),
+      ];
+    }
+    return [
+      Padding(padding: const EdgeInsets.only(bottom: 8),
+        child: Row(children: [
+          const Icon(Icons.sensors_rounded, size: 18),
+          const SizedBox(width: 6),
+          Text('Canlı konum paylaşan operatörler',
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
+        ])),
+      for (final op in live) Card(child: Padding(padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            const Icon(Icons.near_me_rounded, size: 16),
+            const SizedBox(width: 6),
+            Expanded(child: Text(op.title,
+              style: Theme.of(context).textTheme.titleMedium)),
+          ]),
+          const SizedBox(height: 4),
+          Text([op.city, op.district].where((v) => v.isNotEmpty).join(' / ')),
+          if (op.distanceKm != null)
+            Text('Sana yaklaşık ${op.distanceKm!.toStringAsFixed(1).replaceAll('.', ',')} km'),
+          if (liveUpdatedText(op.updatedAt).isNotEmpty)
+            Text(liveUpdatedText(op.updatedAt),
+              style: const TextStyle(fontWeight: FontWeight.w500)),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, children: [
+            FilledButton.tonalIcon(icon: const Icon(Icons.phone_outlined),
+              label: const Text('İletişim'),
+              onPressed: () => showServiceContact(context, YukListing(
+                id: op.listingId, title: op.title, city: op.city, district: op.district,
+                category: op.category, description: ''), widget.client ?? api)),
+            TextButton(onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => ListingDetail(itemId: op.listingId, client: widget.client))),
+              child: const Text('İlan detayı')),
+          ]),
+        ]))),
+      const SizedBox(height: 8),
+    ];
+  }
+
+  /// Operatör konum paylaşım kartı.
+  Widget _operatorShareCard() {
+    return Card(child: Padding(padding: const EdgeInsets.all(14),
+      child: ValueListenableBuilder<MemberIdentity?>(
+        valueListenable: MemberAuth.user,
+        builder: (context, identity, _) {
+          if (identity == null) {
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                const Icon(Icons.share_location_outlined, size: 20),
+                const SizedBox(width: 8),
+                Expanded(child: Text('Çekici veya mobil lastikçi misin?',
+                  style: Theme.of(context).textTheme.titleMedium)),
+              ]),
+              const SizedBox(height: 6),
+              const Text('Hesabına giriş yapıp konumunu paylaş; yakınındaki müşteriler seni bulsun.'),
+              const SizedBox(height: 8),
+              Align(alignment: Alignment.centerLeft, child: TextButton.icon(
+                icon: const Icon(Icons.login_rounded, size: 18),
+                label: const Text('Giriş yap ve konumunu paylaş'),
+                onPressed: widget.onSignIn)),
+            ]);
+          }
+          final share = sharing;
+          if (share != null && share.active) {
+            final last = share.lastSharedAt;
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                const Icon(Icons.sensors_rounded, size: 20, color: Colors.green),
+                const SizedBox(width: 8),
+                Expanded(child: Text('Konum paylaşımın aktif',
+                  style: Theme.of(context).textTheme.titleMedium)),
+              ]),
+              const SizedBox(height: 6),
+              if (last != null) Text('Son gönderim · ${last.hour.toString().padLeft(2, '0')}:'
+                '${last.minute.toString().padLeft(2, '0')} · arka planda da güncellenir.'),
+              const Text('Konum güncellenmezse en geç 3 dakika içinde görünmez olur.'),
+              if (share.error != null) Padding(padding: const EdgeInsets.only(top: 4),
+                child: Text(share.error!, style: const TextStyle(fontWeight: FontWeight.w500))),
+              const SizedBox(height: 8),
+              Align(alignment: Alignment.centerLeft, child: OutlinedButton.icon(
+                icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                label: const Text('Paylaşımı durdur'),
+                onPressed: () async { await share.stop(); if (mounted) setState(() {}); })),
+            ]);
+          }
+          if (shareBusy) {
+            return const Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              LinearProgressIndicator(),
+              SizedBox(height: 8),
+              Text('İlanların kontrol ediliyor…'),
+            ]);
+          }
+          if (shareChecked && !shareEligible) {
+            return const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Konum paylaşımı için yayında bir çekici veya mobil lastikçi ilanın olmalı.'),
+              SizedBox(height: 4),
+              Text('İlan verdikten sonra bu ekrandan konumunu paylaşabilirsin.'),
+            ]);
+          }
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              const Icon(Icons.share_location_outlined, size: 20),
+              const SizedBox(width: 8),
+              Expanded(child: Text('Operatör konum paylaşımı',
+                style: Theme.of(context).textTheme.titleMedium)),
+            ]),
+            const SizedBox(height: 6),
+            const Text('İsteğe bağlı yaklaşık konum paylaşımı arka planda da sürer. Bildirim görünür; istediğin zaman durdurabilirsin.'),
+            const SizedBox(height: 8),
+            Align(alignment: Alignment.centerLeft, child: FilledButton.icon(
+              icon: const Icon(Icons.my_location_rounded, size: 18),
+              label: const Text('Konumumu paylaş'),
+              onPressed: _startSharing)),
+          ]);
+        },
+      )),
+    );
   }
 }
