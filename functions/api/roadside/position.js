@@ -5,6 +5,10 @@ const haversine=(a,b)=>{const r=Math.PI/180,dLat=(b.latitude-a.latitude)*r,dLon=
 const POSITION_TTL_SECONDS=180;
 const MIN_REFRESH_SECONDS=20;
 
+export async function freshRoadsideRows(db, now=Math.floor(Date.now()/1000)) {
+  const{results:rows=[]}=await db.prepare("SELECT p.listing_id,p.latitude,p.longitude,p.updated_at,p.expires_at,l.title,l.city,l.district,COALESCE(l.service_category,l.category_detail,l.category) AS category FROM roadside_operator_positions p JOIN listings l ON l.id=p.listing_id WHERE p.expires_at>? AND p.updated_at>? AND l.user_id=p.user_id AND EXISTS (SELECT 1 FROM users u WHERE u.id=p.user_id AND u.active=1 AND u.role=\'member\') AND l.status='approved' AND COALESCE(l.service_category,l.category_detail,l.category) IN ('tow','mobile_tire') LIMIT 200").bind(now,now-180).all();
+  return rows;
+}
 export async function onRequestGet({request,env}){
  if(!isAllowedOrigin(request))return fail('Kaynak doğrulanamadı.',403);
  if(!env.DB)return fail('Yol yardım konumları şu anda kullanılamıyor.',503);
@@ -14,7 +18,7 @@ export async function onRequestGet({request,env}){
   const radius=Math.min(Math.max(number(url.searchParams.get('radius_km'))||50,1),200);
   if(!Number.isFinite(lat)||!Number.isFinite(lon)||lat<-90||lat>90||lon<-180||lon>180)return fail('Konum verisi geçersiz.');
   const now=Math.floor(Date.now()/1000);
-  const{results:rows=[]}=await env.DB.prepare("SELECT p.listing_id,p.latitude,p.longitude,p.updated_at,p.expires_at,l.title,l.city,l.district,COALESCE(l.service_category,l.category_detail,l.category) AS category FROM roadside_operator_positions p JOIN listings l ON l.id=p.listing_id WHERE p.expires_at>? AND p.updated_at>? AND l.user_id=p.user_id AND EXISTS (SELECT 1 FROM users u WHERE u.id=p.user_id AND u.active=1 AND u.role=\'member\') AND l.status='approved' AND COALESCE(l.service_category,l.category_detail,l.category) IN ('tow','mobile_tire') LIMIT 200").bind(now,now-180).all();
+  const rows=await freshRoadsideRows(env.DB,now);
   const items=rows.map(x=>({...x,distance_km:Math.round(haversine({latitude:lat,longitude:lon},x))})).filter(x=>x.distance_km<=radius).sort((a,b)=>a.distance_km-b.distance_km).slice(0,30).map(({latitude,longitude,accuracy_meters,...item})=>item);
   return json({items});
  }catch{return fail('Yol yardım konumları alınamadı.',503)}

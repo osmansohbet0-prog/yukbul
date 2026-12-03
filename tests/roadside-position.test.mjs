@@ -105,3 +105,23 @@ test('roadside konum uçları worker rotasına kayıtlı',()=>{
 });
 
 
+
+test('web nearby and Android share the same operator rows through Worker routing',async()=>{
+ const {default:worker}=await import('../src/worker.js');
+ const env=await setup();try{
+  env.DB.sqlite.exec("UPDATE listings SET trial_expires_at=unixepoch()+86400 WHERE id='tow_1234567890'");
+  const run=(opts)=>worker.fetch(ctx(env,opts).request,env,{waitUntil(){}});
+  const shared=await run({body:{latitude:39.90,longitude:32.85,share:true}});
+  assert.equal(shared.status,200);
+  const android=await run({query:'?latitude=39.90&longitude=32.85&radius_km=50'});
+  assert.equal(android.status,200);
+  assert.equal((await android.json()).items[0].listing_id,'tow_1234567890');
+  const web=await run({path:'/api/ai/nearby',body:{latitude:39.90,longitude:32.85,radius_km:50}});
+  assert.equal(web.status,200);
+  assert.equal((await web.json()).items[0].id,'tow_1234567890');
+  const stopped=await run({body:{share:false}});
+  assert.equal(stopped.status,200);
+  const after=await run({path:'/api/ai/nearby',body:{latitude:39.90,longitude:32.85,radius_km:50}});
+  assert.equal((await after.json()).items.length,0);
+ }finally{env.DB.sqlite.close()}
+});
