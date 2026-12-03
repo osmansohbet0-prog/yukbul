@@ -2,6 +2,7 @@ import {siteStyles,analyticsStyles} from '../functions/_lib/public-styles.js';
 import * as directoryAdmin from '../functions/api/admin-directory.js';
 import * as listingMetrics from '../functions/api/admin-listing-metrics.js';
 import * as listingEvent from '../functions/api/listing-event.js';
+import * as roadsidePosition from '../functions/api/roadside/position.js';
 import {syncInbox} from '../functions/_lib/outreach.js';
 import * as nearbySearch from '../functions/api/ai/nearby.js';
 import * as moderationAdmin from '../functions/api/admin-moderation.js';
@@ -51,6 +52,7 @@ const ROUTES = [
  {path:'/api/admin-directory',params:[],handlers:directoryAdmin},
  {path:'/api/admin-listing-metrics',params:[],handlers:listingMetrics},
  {path:'/api/listing-event',params:[],handlers:listingEvent},
+ {path:'/api/roadside/position',params:[],handlers:roadsidePosition},
   {path:'/api/ai/nearby',params:[],handlers:nearbySearch},
   {path:'/api/admin-moderation',params:[],handlers:moderationAdmin},
   {path:'/api/listings/price-check',params:[],handlers:priceCheck},
