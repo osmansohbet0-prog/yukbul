@@ -25,11 +25,13 @@ class _NearbyState extends State<Nearby> {
   ServiceResults? results;
   List<LiveOperator> live = const [];
   bool liveLoaded = false;
+  Timer? _liveRefresh;
   RoadsideSharing? sharing;
   bool shareChecked = false, shareEligible = false, shareBusy = false;
 
   @override
   void dispose() {
+    _liveRefresh?.cancel();
     sharing?.dispose();
     super.dispose();
   }
@@ -70,14 +72,19 @@ class _NearbyState extends State<Nearby> {
     final data = index;
     if (data == null) return;
     if (point == null && city.isEmpty) {
+      _liveRefresh?.cancel();
       setState(() { loading = false; results = null; error = null; });
       return;
     }
+    _liveRefresh?.cancel();
     final token = ++generation;
     final source = ServiceSearch(widget.client ?? api, data);
     final current = point;
-    setState(() { loading = true; results = null; error = null; });
+    setState(() { loading = true; results = null; error = null; live = const []; liveLoaded = false; });
     unawaited(loadLive(token));
+    if (widget.roadside && current != null) {
+      _liveRefresh = Timer.periodic(const Duration(seconds: 60), (_) => unawaited(loadLive(token)));
+    }
     try {
       final next = current == null ? await source.region(city, district, category)
           : await source.nearby(current, radius, category);
@@ -104,19 +111,17 @@ class _NearbyState extends State<Nearby> {
   }
 
   Future<void> _startSharing() async {
-    if (shareBusy) return;
-    if (!shareChecked) {
-      setState(() => shareBusy = true);
-      try {
-        shareEligible = await canShareOperatorPosition(widget.client ?? api);
-      } catch (_) {
-        shareEligible = false;
-      } finally {
-        shareChecked = true;
-        if (mounted) setState(() => shareBusy = false);
-      }
+    if (shareBusy || sharing?.busy == true) return;
+    setState(() => shareBusy = true);
+    try {
+      shareEligible = await canShareOperatorPosition(widget.client ?? api);
+    } catch (_) {
+      shareEligible = false;
+    } finally {
+      shareChecked = true;
+      if (mounted) setState(() => shareBusy = false);
     }
-    if (!shareEligible) return;
+    if (!mounted || !shareEligible) return;
     sharing ??= RoadsideSharing(widget.client ?? api, readPoint: _silentPoint,
         onChanged: () { if (mounted) setState(() {}); });
     await sharing!.start();
@@ -378,6 +383,7 @@ class _NearbyState extends State<Nearby> {
             ]),
             const SizedBox(height: 6),
             const Text('İsteğe bağlı yaklaşık konum paylaşımı arka planda da sürer. Bildirim görünür; istediğin zaman durdurabilirsin.'),
+            if (share?.error != null) Text(share!.error!),
             const SizedBox(height: 8),
             Align(alignment: Alignment.centerLeft, child: FilledButton.icon(
               icon: const Icon(Icons.my_location_rounded, size: 18),

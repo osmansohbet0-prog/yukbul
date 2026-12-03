@@ -19,6 +19,8 @@ LiveOperator? parseLiveOperator(Map<String, dynamic> value) {
   final distance = value['distance_km'];
   final updated = int.tryParse((value['updated_at'] ?? '').toString());
   final expires = int.tryParse((value['expires_at'] ?? '').toString());
+  final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+  if (updated == null || expires == null || expires <= now || updated <= now - 180 || updated > now + 30) return null;
   return (
     listingId: id,
     title: title,
@@ -26,8 +28,8 @@ LiveOperator? parseLiveOperator(Map<String, dynamic> value) {
     district: (value['district'] ?? '').toString(),
     category: (value['category'] ?? 'tow').toString(),
     distanceKm: distance is num ? distance.toDouble() : null,
-    updatedAt: updated ?? 0,
-    expiresAt: expires ?? 0,
+    updatedAt: updated,
+    expiresAt: expires,
   );
 }
 
@@ -104,17 +106,28 @@ class RoadsideSharing {
   Future<bool> start() async {
     if (active || busy) return active;
     busy = true;
+    _stopping = false;
+    current = this;
     try {
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+        final allowed = await const MethodChannel("tr.com.yukvinc/roadside").invokeMethod<bool>("notifications");
+        if (allowed != true) {
+          error = "Canlı paylaşımın görünür olması için bildirim izni gerekiyor.";
+          return false;
+        }
+      }
       final point = await readPoint();
+      if (_stopping) return false;
       if (point == null) {
         error = 'Konum alınamadı. Konum iznini kontrol edip tekrar dene.';
         return false;
       }
-      await _send(point: point, share: true);
+      final initial = _send(point: point, share: true).then<void>((_) {});
+      _refresh = initial;
+      try { await initial; } finally { _refresh = null; }
+      if (_stopping) return false;
       lastSharedAt = DateTime.now();
       error = null;
-      current = this;
-      _stopping = false;
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
         _foreground = Geolocator.getPositionStream(locationSettings: AndroidSettings(
           accuracy: LocationAccuracy.medium,
@@ -150,6 +163,7 @@ class RoadsideSharing {
       return false;
     } finally {
       busy = false;
+      if (!active && identical(current, this)) current = null;
       onChanged?.call();
     }
   }
@@ -166,13 +180,13 @@ class RoadsideSharing {
 
   Future<void> stop() async {
     _stopping = true;
-    await _foreground?.cancel();
-    _foreground = null;
-    await _refresh;
-    if (identical(current, this)) current = null;
     final timer = _timer;
     _timer = null;
     timer?.cancel();
+    await _foreground?.cancel();
+    _foreground = null;
+    try { await _refresh; } catch (_) {}
+    if (identical(current, this)) current = null;
     try {
       await _send(share: false);
     } catch (_) {
@@ -182,7 +196,7 @@ class RoadsideSharing {
   }
 
   void dispose() {
-    if (active) unawaited(stop());
+    if (active || busy) unawaited(stop());
   }
 }
 

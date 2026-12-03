@@ -12,6 +12,7 @@ void main() {
   tearDown(() => app.MemberAuth.debugSetCookie(null));
 
   test('canlı operatör yanıtı doğru ayrıştırılır', () async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final body = jsonEncode({
       'items': [
         {
@@ -21,8 +22,8 @@ void main() {
           'district': 'Selçuklu',
           'category': 'tow',
           'distance_km': 4.2,
-          'updated_at': 1760000000,
-          'expires_at': 1760007200,
+          'updated_at': now - 20,
+          'expires_at': now + 180,
         },
         {'listing_id': '', 'title': 'eksik kayıt yok sayılır'},
       ],
@@ -36,8 +37,8 @@ void main() {
     expect(operators.single.title, 'Konya Yol Yardım');
     expect(operators.single.category, 'tow');
     expect(operators.single.distanceKm, 4.2);
-    expect(operators.single.updatedAt, 1760000000);
-    expect(operators.single.expiresAt, 1760007200);
+    expect(operators.single.updatedAt, now - 20);
+    expect(operators.single.expiresAt, now + 180);
   });
 
   test('canlı konum sorgusu ortak API sözleşmesini kullanır', () async {

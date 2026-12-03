@@ -1,5 +1,7 @@
 package tr.com.yukvinc.yukvinc_mobile
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
@@ -17,6 +19,8 @@ class UpdateFileProvider : FileProvider()
 class MainActivity : FlutterActivity() {
     private val settingsRequest = 7821
     private var settingsReply: MethodChannel.Result? = null
+    private var notificationReply: MethodChannel.Result? = null
+    private val notificationRequest = 7822
     private val updateDir get() = File(cacheDir, "yv-updates")
 
     private fun mayInstall(): Boolean =
@@ -24,6 +28,17 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "tr.com.yukvinc/roadside")
+            .setMethodCallHandler { call, reply ->
+                if (call.method != "notifications") reply.notImplemented()
+                else if (Build.VERSION.SDK_INT < 33 ||
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) reply.success(true)
+                else if (notificationReply != null) reply.success(false)
+                else {
+                    notificationReply = reply
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), notificationRequest)
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "tr.com.yukvinc/updates")
             .setMethodCallHandler { call, reply ->
                 try {
@@ -73,6 +88,14 @@ class MainActivity : FlutterActivity() {
                     reply.error("system", "Android güncelleme işlemini başlatamadı.", null)
                 }
             }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == notificationRequest) {
+            notificationReply?.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+            notificationReply = null
+        }
     }
 
     @Deprecated("Android activity result compatibility")
