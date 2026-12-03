@@ -53,7 +53,7 @@ class RoadsideLive {
       if (body is! Map || body['items'] is! List) return const [];
       return [
         for (final row in (body['items'] as List).whereType<Map>())
-          if (parseLiveOperator(Map<String, dynamic>.from(row)) case final live?) live,
+          ?parseLiveOperator(Map<String, dynamic>.from(row)),
       ];
     } catch (_) {
       return const [];
@@ -130,16 +130,12 @@ class RoadsideSharing {
               .whenComplete(() => _refresh = null);
         }, onError: (Object error) { unawaited(stop()); });
       } else {
-      _timer = Timer.periodic(const Duration(seconds: 60), (_) async {
-        final fresh = await readPoint();
-        if (fresh == null) return;
-        try {
-          await _send(point: fresh, share: true);
-          lastSharedAt = DateTime.now();
-        } catch (_) {
-          error = 'Konum yenilenemedi; bir dakika sonra tekrar denenecek.';
-        }
-        onChanged?.call();
+      _timer = Timer.periodic(const Duration(seconds: 60), (_) {
+        if (_stopping || _refresh != null) return;
+        _refresh = (() async {
+          final point = await readPoint();
+          if (point != null) await _sendRefresh(point);
+        })().whenComplete(() => _refresh = null);
       });
       }
       return true;

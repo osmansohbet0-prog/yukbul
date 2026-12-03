@@ -16,6 +16,7 @@ Future<Uri> listingContactDestination(
   final name = action == ListingContactAction.call ? 'call' : 'whatsapp';
   final uri = Uri.parse('$baseUrl/api/listing-contact/${Uri.encodeComponent(item.id)}/$name');
   final request = http.Request('GET', uri)..followRedirects = false;
+  if (MemberAuth._cookie != null) request.headers.addAll(source.memberHeaders());
   request.headers['Accept'] = 'text/plain';
   final response = await source.client.send(request).timeout(const Duration(seconds: 12));
   await response.stream.listen((_) {}).cancel();

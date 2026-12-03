@@ -79,13 +79,13 @@ void main() {
         (request) async => http.Response(jsonEncode({'items': items}), 200));
 
     expect(await app.canShareOperatorPosition(
-        app.YukApi(client: respond([listing('approved', 'tow')])), isTrue);
+        app.YukApi(client: respond([listing('approved', 'tow')]))), isTrue);
     expect(await app.canShareOperatorPosition(
-        app.YukApi(client: respond([listing('approved', 'mobile_tire')])), isTrue);
+        app.YukApi(client: respond([listing('approved', 'mobile_tire')]))), isTrue);
     expect(await app.canShareOperatorPosition(
-        app.YukApi(client: respond([listing('pending', 'tow')])), isFalse);
+        app.YukApi(client: respond([listing('pending', 'tow')]))), isFalse);
     expect(await app.canShareOperatorPosition(
-        app.YukApi(client: respond([listing('approved', 'crane')])), isFalse);
+        app.YukApi(client: respond([listing('approved', 'crane')]))), isFalse);
     expect(await app.canShareOperatorPosition(app.YukApi(
         client: MockClient((request) async => http.Response('{}', 500)))), isFalse);
   });
@@ -144,6 +144,6 @@ void main() {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     expect(app.liveUpdatedText(0), '');
     expect(app.liveUpdatedText(now - 30), 'az önce güncellendi');
-    expect(app.liveUpdatedText(now - 300), contains('dakika önce güncellendi');
+    expect(app.liveUpdatedText(now - 300), contains('dakika önce güncellendi'));
   });
 }
