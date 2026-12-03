@@ -30,8 +30,16 @@ def wait_state(expected,timeout=45):
         time.sleep(1)
     raise AssertionError("Foreground mismatch: "+service())
 def notification():
-    n=adb("shell","dumpsys","notification","--noredact")
-    return APP in n and "YükVinç Yol Yardım" in n
+    active=adb("shell","cmd","notification","list",check=False)
+    return any(APP in line for line in active.splitlines())
+def wait_notification(expected,timeout=45):
+    end=time.monotonic()+timeout
+    while time.monotonic()<end:
+        if notification()==expected:return
+        time.sleep(1)
+    dump=adb("shell","dumpsys","notification","--noredact",check=False)
+    relevant=[line for line in dump.splitlines() if APP in line or "YükVinç" in line or "Yol Yardım" in line]
+    raise AssertionError("Notification state did not match; diagnostic lines: "+str(relevant[-25:]))
 adb("install","-g","mobile/build/app/outputs/flutter-apk/app-debug.apk")
 for permission in ["ACCESS_FINE_LOCATION","ACCESS_COARSE_LOCATION","POST_NOTIFICATIONS"]:
     adb("shell","pm","grant",APP,"android.permission."+permission,check=False)
@@ -40,13 +48,17 @@ adb("shell","am","start","-W","-n",APP+"/"+ACTIVITY)
 find("START SHARE",tap=True)
 find("SHARING STARTED")
 wait_state(True)
-assert notification(),"Foreground location notification was not visible"
+wait_notification(True)
+adb("shell","cmd","statusbar","expand-notifications",check=False)
+find("YükVinç Yol Yardım",timeout=30)
+adb("shell","cmd","statusbar","collapse",check=False)
 adb("shell","input","keyevent","3")
 time.sleep(10)
 assert foreground(),"Service stopped when app went to background"
-assert notification(),"Notification disappeared in background"
+wait_notification(True)
 adb("shell","am","start","-W","-n",APP+"/"+ACTIVITY)
 find("STOP SHARE",tap=True)
 find("SHARING STOPPED")
 wait_state(False)
+wait_notification(False)
 print("Android 14: foreground location service and ongoing notification persisted in background and stopped explicitly; no production requests.")
