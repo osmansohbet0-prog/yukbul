@@ -1,0 +1,45 @@
+name: Android 14 roadside foreground notification smoke
+on:
+  push:
+    branches: [test/roadside-foreground-170]
+    paths:
+      - .github/workflows/roadside-fgs-smoke.yml
+      - test_tools/roadside_fgs_probe.dart
+      - test_tools/roadside_fgs_smoke.py
+permissions:
+  contents: read
+jobs:
+  foreground:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Build isolated foreground probe
+        working-directory: mobile
+        run: |
+          flutter create --platforms android --org tr.com.yukvinc --project-name yukvinc_mobile .
+          cp ../test_tools/roadside_fgs_probe.dart lib/roadside_fgs_probe.dart
+          sed -i 's/applicationId = "tr.com.yukvinc.yukvinc_mobile"/applicationId = "tr.com.yukvinc.yukvinc_mobile.fgssmoke"/' android/app/build.gradle.kts
+          grep -F 'applicationId = "tr.com.yukvinc.yukvinc_mobile.fgssmoke"' android/app/build.gradle.kts
+          flutter pub get
+          flutter build apk --debug --target-platform android-x64 --target lib/roadside_fgs_probe.dart
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Verify foreground notification and explicit stop
+        uses: reactivecircus/android-emulator-runner@v2.34.0
+        with:
+          api-level: 34
+          arch: x86_64
+          disable-animations: true
+          script: python3 test_tools/roadside_fgs_smoke.py
