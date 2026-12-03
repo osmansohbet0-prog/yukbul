@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -8,8 +10,14 @@ import 'package:yukvinc_mobile/main.dart' as app;
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  setUp(() => app.MemberAuth.debugSetCookie('test-session'));
-  tearDown(() => app.MemberAuth.debugSetCookie(null));
+  setUp(() {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    app.MemberAuth.debugSetCookie('test-session');
+  });
+  tearDown(() {
+    debugDefaultTargetPlatformOverride = null;
+    app.MemberAuth.debugSetCookie(null);
+  });
 
   test('canlı operatör yanıtı doğru ayrıştırılır', () async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -139,6 +147,21 @@ void main() {
     expect(sharing.active, isFalse);
     expect(sharing.error, contains('Konum alınamadı'));
     sharing.dispose();
+  });
+
+  test('Android bildirim izni olmadan paylaşım başlamaz', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    const channel = MethodChannel('tr.com.yukvinc/roadside');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (_) async => false);
+    try {
+      final sharing = app.RoadsideSharing(app.YukApi(client: MockClient((_) async => throw StateError('Ağ isteği yapılmamalı'))),
+          readPoint: () async => throw StateError('İzin verilmeden konum alınmamalı'));
+      expect(await sharing.start(), isFalse);
+      expect(sharing.error, contains('bildirim izni'));
+    } finally {
+      messenger.setMockMethodCallHandler(channel, null);
+    }
   });
 
   test('güncelleme metni makul Türkçe ifadeler üretir', () async {
