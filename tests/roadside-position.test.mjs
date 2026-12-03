@@ -10,6 +10,7 @@ async function setup(){
  DB.sqlite.exec("INSERT INTO users(id,email,email_norm,role) VALUES('member_123456','member@example.test','member@example.test','member'),('other_123456','other@example.test','other@example.test','member')");
  await DB.prepare('INSERT INTO user_sessions(token_hash,user_id,expires_at) VALUES(?,\'member_123456\',unixepoch()+3600)').bind(await digest('member-session')).run();
  DB.sqlite.exec("INSERT INTO listings(id,user_id,listing_type,category,title,description,city,district,contact_phone,status,created_at) VALUES ('tow_1234567890','member_123456','equipment','tow','Konya çekici','Yol yardım çekici hizmeti','Konya','Selçuklu','05551234567','approved',unixepoch()),('crane_123456789','member_123456','equipment','crane','Vinç kiralama','Şehir içi vinç','Konya','Meram','05551234567','approved',unixepoch()),('pendingtow_12345','other_123456','equipment','tow','Bekleyen çekici','Onay bekliyor','Konya','Karatay','05551234567','pending',unixepoch())");
+ DB.sqlite.exec('UPDATE listings SET trial_expires_at=unixepoch()+86400');
  return{DB};
 }
 function ctx(env,{body,member=true,query='',path='/api/roadside/position'}={}){
@@ -123,5 +124,17 @@ test('web nearby and Android share the same operator rows through Worker routing
   assert.equal(stopped.status,200);
   const after=await run({path:'/api/ai/nearby',body:{latitude:39.90,longitude:32.85,radius_km:50}});
   assert.equal((await after.json()).items.length,0);
+ }finally{env.DB.sqlite.close()}
+});
+
+test('paused or expired operator listings never become live',async()=>{
+ const env=await setup();try{
+  const body={latitude:39.9,longitude:32.85,share:true};
+  const r=await onRequestPost(ctx(env,{body})); assert.equal(r.status,200);
+  env.DB.sqlite.exec("UPDATE listings SET member_paused_at=unixepoch() WHERE id='tow_1234567890'");
+  assert.equal((await (await onRequestGet(ctx(env,{query:'?latitude=39.9&longitude=32.85'}))).json()).items.length,0);
+  assert.equal((await onRequestPost(ctx(env,{body}))).status,400);
+  env.DB.sqlite.exec("UPDATE listings SET member_paused_at=NULL,trial_expires_at=unixepoch()-1,paid_until=NULL WHERE id='tow_1234567890'");
+  assert.equal((await onRequestPost(ctx(env,{body}))).status,400);
  }finally{env.DB.sqlite.close()}
 });

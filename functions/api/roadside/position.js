@@ -6,7 +6,7 @@ const POSITION_TTL_SECONDS=180;
 const MIN_REFRESH_SECONDS=20;
 
 export async function freshRoadsideRows(db, now=Math.floor(Date.now()/1000)) {
-  const{results:rows=[]}=await db.prepare("SELECT p.listing_id,p.latitude,p.longitude,p.updated_at,p.expires_at,l.title,l.city,l.district,COALESCE(l.service_category,l.category_detail,l.category) AS category FROM roadside_operator_positions p JOIN listings l ON l.id=p.listing_id WHERE p.expires_at>? AND p.updated_at>? AND l.user_id=p.user_id AND EXISTS (SELECT 1 FROM users u WHERE u.id=p.user_id AND u.active=1 AND u.role=\'member\') AND l.status='approved' AND COALESCE(l.service_category,l.category_detail,l.category) IN ('tow','mobile_tire') LIMIT 200").bind(now,now-180).all();
+  const{results:rows=[]}=await db.prepare("SELECT p.listing_id,p.latitude,p.longitude,p.updated_at,p.expires_at,l.title,l.city,l.district,COALESCE(l.service_category,l.category_detail,l.category) AS category FROM roadside_operator_positions p JOIN listings l ON l.id=p.listing_id WHERE p.expires_at>? AND p.updated_at>? AND l.user_id=p.user_id AND EXISTS (SELECT 1 FROM users u WHERE u.id=p.user_id AND u.active=1 AND u.role=\'member\') AND l.status='approved' AND l.member_paused_at IS NULL AND (l.trial_expires_at>unixepoch() OR l.paid_until>unixepoch()) AND COALESCE(l.service_category,l.category_detail,l.category) IN ('tow','mobile_tire') LIMIT 200").bind(now,now-180).all();
   return rows;
 }
 export async function onRequestGet({request,env}){
@@ -40,7 +40,7 @@ export async function onRequestPost({request,env}){
   const lat=number(d.latitude),lon=number(d.longitude),accuracy=number(d.accuracy_meters);
   if(!Number.isFinite(lat)||!Number.isFinite(lon)||lat<-90||lat>90||lon<-180||lon>180)return fail('Konum verisi geçersiz.');
   if(d.accuracy_meters!=null&&(!Number.isFinite(accuracy)||accuracy<0||accuracy>5000))return fail('Konum hassasiyeti geçersiz.');
-  const listing=await env.DB.prepare("SELECT id FROM listings WHERE user_id=? AND status='approved' AND COALESCE(service_category,category_detail,category) IN ('tow','mobile_tire') ORDER BY created_at DESC LIMIT 1").bind(member.id).first();
+  const listing=await env.DB.prepare("SELECT id FROM listings WHERE user_id=? AND status='approved' AND member_paused_at IS NULL AND (trial_expires_at>unixepoch() OR paid_until>unixepoch()) AND COALESCE(service_category,category_detail,category) IN ('tow','mobile_tire') ORDER BY created_at DESC LIMIT 1").bind(member.id).first();
   if(!listing)return fail('Çekici veya mobil lastikçi ilanın yayında değil.');
   const existing=await env.DB.prepare('SELECT updated_at,expires_at FROM roadside_operator_positions WHERE user_id=?').bind(member.id).first();
   if(existing&&now-existing.updated_at<MIN_REFRESH_SECONDS)return json({ok:true,expires_at:existing.expires_at});
