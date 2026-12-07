@@ -13,7 +13,7 @@ export function normalizeGoogleMapsProfileUrl(value){
  if(typeof value!=='string'||value.trim().length>500)return null;
  try{const u=new URL(value.trim()),host=u.hostname.toLowerCase(),allowed=['maps.app.goo.gl','share.google','goo.gl','g.co','maps.google.com','google.com','www.google.com'];
   if(u.protocol!=='https:'||u.username||u.password||u.port||!allowed.includes(host))return null;
-  if(['google.com','www.google.com','maps.google.com'].includes(host)&&!/^\\/maps(?:\\/|$)/i.test(u.pathname))return null;
+  if(['google.com','www.google.com','maps.google.com'].includes(host)){const path=u.pathname.toLowerCase();if(path!=='/maps'&&!path.startsWith('/maps/'))return null;}
   if(['maps.app.goo.gl','share.google','goo.gl','g.co'].includes(host)&&u.pathname==='/')return null;
   return u.href;
  }catch{return null}
