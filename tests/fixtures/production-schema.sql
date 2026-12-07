@@ -88,7 +88,7 @@ CREATE TABLE support_tickets (
  created_at INTEGER NOT NULL DEFAULT (unixepoch()),
  updated_at INTEGER NOT NULL DEFAULT (unixepoch())
 );
-CREATE TABLE "user_login_attempts" (id INTEGER PRIMARY KEY AUTOINCREMENT, ip_hash TEXT NOT NULL, action TEXT NOT NULL CHECK (action IN ('login', 'register', 'ai', 'listing', 'report')), created_at INTEGER NOT NULL DEFAULT (unixepoch()));
+CREATE TABLE "user_login_attempts" (id INTEGER PRIMARY KEY AUTOINCREMENT, ip_hash TEXT NOT NULL, action TEXT NOT NULL CHECK (action IN ('login', 'register', 'ai', 'listing', 'report', 'listing_event')), created_at INTEGER NOT NULL DEFAULT (unixepoch()));
 CREATE TABLE user_sessions (   token_hash TEXT PRIMARY KEY,   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,   expires_at INTEGER NOT NULL,   created_at INTEGER NOT NULL DEFAULT (unixepoch()) );
 CREATE TABLE users (   id TEXT PRIMARY KEY,   email TEXT NOT NULL,   email_norm TEXT NOT NULL UNIQUE,   password_hash TEXT,   role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('member','admin')),   active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),   created_at INTEGER NOT NULL DEFAULT (unixepoch()),   updated_at INTEGER NOT NULL DEFAULT (unixepoch()) , google_sub TEXT);
 CREATE INDEX admin_activity_created_idx ON admin_activity(created_at DESC);
