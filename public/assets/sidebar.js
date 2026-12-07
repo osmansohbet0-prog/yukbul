@@ -61,6 +61,7 @@
     '<div class="yv-menu-group"><p class="yv-menu-label">Hızlı erişim</p>' +
     searchControls +
     row('Destek ve talep', '/#yukusta-support', '✦') +
+    row('Yol Yardım', '/yol-yardim/', '↗', path.startsWith('/yol-yardim')) +
     '</div><div class="yv-menu-divider"></div>' +
     '<div class="yv-menu-group"><div class="yv-menu-heading"><p class="yv-menu-label">Kategoriler</p>' +
     '<a href="/#ilanlar">Hepsi</a></div>' +
