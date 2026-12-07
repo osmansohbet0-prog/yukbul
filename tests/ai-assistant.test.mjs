@@ -2,13 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {searchIntent,rankAssistantListings,cleanAssistantHistory,siteHelp,canonicalUnit} from '../functions/_lib/ai-search.js';
 import {onRequestPost} from '../functions/api/ai/assistant.js';
+import {onRequestPost as nearby} from '../functions/api/ai/nearby.js';
 import {aiReview} from '../functions/_lib/listings.js';
 import {runImprovementReview} from '../functions/_lib/ai-improvements.js';
 
 const item={id:'approved_12345',category:'crane',title:'25 ton mobil vinç',description:'Konya Meram mobil vinç kiralama hizmeti',city:'Konya',district:'Meram',price_amount:5000,price_unit:'günlük'};
-function fakeDb({items=[item],paused=false,photos=[]}={}){
+function fakeDb({items=[item],paused=false,photos=[],coordinates=[]}={}){
  const writes=[];
- return{writes,prepare(sql){return{bind(...args){this.args=args;return this},async first(){if(sql.includes('site_settings'))return{value_json:JSON.stringify({enabled:!paused,image_review:true,sensitivity:'balanced'})};return{n:0}},async all(){return{results:sql.includes('SELECT mime_type,image_blob')?photos:sql.includes("l.status='approved'")?items:[]}},async run(){writes.push({sql,args:this.args});return{meta:{changes:1}}}}}};
+ return{writes,prepare(sql){return{bind(...args){this.args=args;return this},async first(){if(sql.includes('site_settings'))return{value_json:JSON.stringify({enabled:!paused,image_review:true,sensitivity:'balanced'})};return{n:0}},async all(){return{results:sql.includes('FROM listing_locations')?coordinates:sql.includes('SELECT mime_type,image_blob')?photos:sql.includes("l.status='approved'")?items:[]}},async run(){writes.push({sql,args:this.args});return{meta:{changes:1}}}}}};
 }
 async function ask(message,options={}){
  const db=options.db||fakeDb(),request=new Request('https://yukvinc.com.tr/api/ai/assistant',{method:'POST',headers:{origin:'https://yukvinc.com.tr','content-type':'application/json'},body:JSON.stringify({message,history:options.history||[]})});
@@ -46,7 +47,23 @@ test('cheapest ordering is only applied to comparable price units',()=>{
 test('search results remain database grounded and do not call the model',async()=>{
  let called=false;const {response,data,db}=await ask('Konya vinç arıyorum',{ai:{async run(){called=true;throw new Error('must not run for search')}}});
  assert.equal(response.status,200);assert.equal(data.mode,'search');assert.equal(called,false);assert.equal(data.listings[0].id,item.id);assert.match(data.answer,/onaylı ilan/);assert.ok(db.writes.some(x=>x.args?.includes('assistant.request')));
-});test('unmatched capacity does not call the model or invent listings',async()=>{
+});test('assistant search responses expose a click endpoint but never a listing phone',async()=>{
+ const phone='+90 545 123 45 67',withPhone={...item,contact_phone:phone};
+ const {response,data}=await ask('Konya vinç',{db:fakeDb({items:[withPhone]})});
+ assert.equal(response.status,200);assert.equal(data.listings[0].contact_phone,undefined);
+ assert.equal(data.listings[0].contact_url,`/api/listing-contact/${item.id}/call`);
+ assert.doesNotMatch(JSON.stringify(data),/5451234567|05451234567/);
+});
+test('nearby responses also omit contact phone fields',async()=>{
+ const phone='+90 545 123 45 67',withPhone={...item,contact_phone:phone};
+ const db=fakeDb({items:[withPhone],coordinates:[{listing_id:item.id,latitude:37.87,longitude:32.48}]});
+ const request=new Request('https://yukvinc.com.tr/api/ai/nearby',{method:'POST',headers:{origin:'https://yukvinc.com.tr','content-type':'application/json'},body:JSON.stringify({latitude:37.87,longitude:32.48,radius_km:20})});
+ const response=await nearby({request,env:{DB:db}}),data=await response.json();
+ assert.equal(response.status,200);assert.equal(data.items[0].contact_phone,undefined);
+ assert.equal(data.items[0].contact_url,`/api/listing-contact/${item.id}/call`);
+ assert.doesNotMatch(JSON.stringify(data),/5451234567|05451234567/);
+});
+test('unmatched capacity does not call the model or invent listings',async()=>{
  let called=false;const {response,data}=await ask('Konya 50 ton vinç arıyorum',{ai:{async run(){called=true}}});
  assert.equal(response.status,200);assert.equal(called,false);assert.deepEqual(data.listings,[]);assert.match(data.answer,/bulamadım/);
 });
