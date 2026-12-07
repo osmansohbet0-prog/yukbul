@@ -17,7 +17,7 @@ const slugify = (value) => String(value || '')
   .slice(0, 80)
   .replace(/-+$/g, '') || 'ilan';
 
-export async function onRequestGet({ params, env }) {
+export async function onRequestGet({ params, env, request }) {
   if (!env.DB) return new Response('İlan bulunamadı', { status: 404 });
   const id = String(params.id || '');
 
@@ -32,7 +32,7 @@ export async function onRequestGet({ params, env }) {
     });
 
     const canonical = 'https://yukvinc.com.tr/ilan/' + encodeURIComponent(id) + '/' + slugify(item.title) + '/';
-    if (params.slug !== slugify(item.title)) return Response.redirect(canonical, 301);
+    if (params.slug !== slugify(item.title)) return Response.redirect(canonical + (request ? new URL(request.url).search : ""), 301);
 
     const area = [item.district, item.city].filter(Boolean).join(' / ');
     const categoryLabel = {
@@ -76,7 +76,7 @@ export async function onRequestGet({ params, env }) {
           isPartOf: { '@type': 'WebSite', '@id': 'https://yukvinc.com.tr/#website', name: 'YükVinç', url: 'https://yukvinc.com.tr/' },
           breadcrumb: { '@id': url + '#breadcrumb' },
           ...(photoUrl ? { primaryImageOfPage: { '@type': 'ImageObject', url: photoUrl, caption: item.title } } : {}),
-          mainEntity: { '@type': 'Thing', name: item.title, description }
+          mainEntity: { '@type': item.category === 'operator' ? 'Thing' : 'Service', name: item.title, description, ...(item.category !== 'operator' ? { serviceType: categoryLabel, areaServed: { '@type': 'Place', name: area || 'Türkiye' } } : {}) }
         },
         {
           '@type': 'BreadcrumbList',
@@ -129,6 +129,7 @@ export async function onRequestGet({ params, env }) {
       headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=60', 'x-content-type-options': 'nosniff' }
     });
   } catch {
-    return new Response('İlan bulunamadı', { status: 404 });
+    return new Response('İlan geçici olarak yüklenemiyor', { status: 503, headers: { 'retry-after': '300', 'cache-control': 'no-store' } });
   }
 }
+
