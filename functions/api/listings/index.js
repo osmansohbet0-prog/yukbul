@@ -1,3 +1,4 @@
+import {standardizeListingTitle} from '../../_lib/seo-title.js';
 import {reviewByRules,saveRuleReview} from '../../_lib/moderation.js';
 import {json,readMemberJson,requireMember,randomId,limited} from '../../_lib/member.js';
 import {validateListing,contentHash,moderation,savePhotos,validatePhotoPayloads,reviewListingInBackground,findNearDuplicate,publicItems} from '../../_lib/listings.js';
@@ -40,6 +41,7 @@ export async function onRequestPost(context){
 
     const kind=input.category==='operator'?'operator_job':'equipment';
     const item={...input,listing_type:kind,price_amount:kind==='operator_job'||input.price_amount===''?null:(input.price_amount==null?null:Number(input.price_amount))};
+    item.title=standardizeListingTitle(item);
     const hash=await contentHash(item);
     const duplicate=await env.DB.prepare("SELECT id FROM listings WHERE content_hash=? AND status<>'deleted' AND created_at>?")
       .bind(hash,Math.floor(Date.now()/1000)-90*86400).first();
@@ -80,3 +82,4 @@ export async function onRequestPost(context){
     return listingFailure(error,request,'listing-create',status);
   }
 }
+
