@@ -1,5 +1,6 @@
-// YükVinç visual contract — frozen November 17, 2026 after restoring the
-// November 9 homepage overlay. These source files are the underlying website.
+// YükVinç visual contract — November 17 baseline; public/assets/site.js changed
+// Dec 7 to render a phone-free call action for assistant results. The mobile chat
+// layout and existing result-action styles were reviewed for this focused change.
 // Do not update their expected hashes just to make CI pass: obtain explicit
 // approval for a UI change and verify desktop/mobile/admin presentation first.
 import test from 'node:test';
@@ -13,7 +14,7 @@ const protectedVisualFiles = {
   'public/assets/site.css': 'aaacac6135197b21e283c5a3a1e12869dcbc7604',
   'public/assets/admin-layout.css': '1a354023dab770b33dfaea3b8b3378a4dfcdde20',
   'public/assets/sidebar.js': '88d4602427e06d2bed69895bb4ffc0a6ca693cd2',
-  'public/assets/site.js': '24e5bcb9519b7c7f5e9fe803f044a1d06b5ac32f',
+  'public/assets/site.js': '3ed343f2ea02ef67e72793d41c58925f128ff52e',
   'functions/_lib/public-styles.js': '4b9f46a968e5cdad17c16175cdbd13ea408f2d0c',
   'functions/_lib/home-render.js': 'dfcdad4e36dee89ac8676710d85b31152160d266',
 };
