@@ -6,6 +6,9 @@ import {syncInbox} from '../functions/_lib/outreach.js';
 import * as nearbySearch from '../functions/api/ai/nearby.js';
 import * as moderationAdmin from '../functions/api/admin-moderation.js';
 import * as priceCheck from '../functions/api/listings/price-check.js';
+import * as roadsideNearby from '../functions/api/roadside/nearby.js';
+import * as adminRoadside from '../functions/api/admin-roadside.js';
+import * as roadsideContact from '../functions/api/roadside/contact/[id]/[kind].js';
 import { renderHome } from "../functions/_lib/home-render.js";
 // Former Pages handlers are bundled and dispatched through this single Workers entry.
 import * as health from "../functions/api/saglik.js";
@@ -51,6 +54,9 @@ const ROUTES = [
  {path:'/api/admin-directory',params:[],handlers:directoryAdmin},
  {path:'/api/admin-listing-metrics',params:[],handlers:listingMetrics},
  {path:'/api/listing-event',params:[],handlers:listingEvent},
+  {path:'/api/roadside/nearby',params:[],handlers:roadsideNearby},
+  {path:'/api/admin-roadside',params:[],handlers:adminRoadside},
+  {path:new RegExp("^/api/roadside/contact/([^/]+)/(call|whatsapp)$"),params:['id','kind'],handlers:roadsideContact},
   {path:'/api/ai/nearby',params:[],handlers:nearbySearch},
   {path:'/api/admin-moderation',params:[],handlers:moderationAdmin},
   {path:'/api/listings/price-check',params:[],handlers:priceCheck},
