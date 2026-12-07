@@ -37,7 +37,9 @@ export async function onRequestGet({ env }) {
     ]);
 
     for (const item of results) {
-      const date = new Date(Number(item.updated_at) * 1000).toISOString().slice(0, 10);
+      const timestamp = Number(item.updated_at);
+      const parsed = new Date(timestamp * 1000);
+      const date = timestamp > 0 && Number.isFinite(parsed.getTime()) ? parsed.toISOString().slice(0, 10) : undefined;
       const image = item.photo_id
         ? base + '/api/listing-photo/' + encodeURIComponent(item.photo_id) + '?v=2'
         : '';
@@ -83,3 +85,4 @@ export async function onRequestGet({ env }) {
     });
   }
 }
+
