@@ -681,19 +681,28 @@ class _ShellState extends State<Shell> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: Row(children: [
-        Container(
-          width: 38, height: 38,
-          decoration: BoxDecoration(color: navy, borderRadius: BorderRadius.circular(13)),
-          child: const Icon(Icons.local_shipping_rounded, size: 22, color: yellow),
+      title: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Image.asset(
+              Theme.of(context).brightness == Brightness.dark
+                  ? 'assets/yukvinc-night.png'
+                  : 'assets/yukvinc.png',
+              width: 139, height: 38, fit: BoxFit.contain,
+              semanticLabel: 'YükVinç',
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) => const Text('YükVinç',
+                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18)),
+            ),
+            const Text('Ekipman ve yol yardım',
+                style: TextStyle(fontSize: 10, fontWeight: FontWeight.w500)),
+          ],
         ),
-        const SizedBox(width: 10),
-        const Column(crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.center, children: [
-          Text('YükVinç', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18)),
-          Text('Ekipman ve yol yardım', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w500)),
-        ]),
-      ]),
+      ),
       actions: [
         if (supportsUpdate) IconButton(
           icon: const Icon(Icons.system_update_rounded),

@@ -134,6 +134,7 @@ class RoadsideSharing {
           intervalDuration: const Duration(seconds: 60),
           foregroundNotificationConfig: const ForegroundNotificationConfig(
             notificationTitle: "YükVinç Yol Yardım",
+            notificationIcon: AndroidResource(name: 'yv_roadside', defType: 'drawable'),
             notificationText: "Yaklaşık konumun paylaşılıyor. Durdurmak için uygulamayı aç.",
             enableWakeLock: true, setOngoing: true,
           ),

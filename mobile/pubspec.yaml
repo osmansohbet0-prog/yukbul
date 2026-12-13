@@ -29,3 +29,5 @@ flutter:
   assets:
     - assets/turkey-locations.json
     - assets/location-data-license.txt
+    - assets/yukvinc.png
+    - assets/yukvinc-night.png
